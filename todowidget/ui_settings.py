@@ -21,7 +21,7 @@ except Exception:
     ImageGrab = None
     ImageTk = None
 
-from . import fonts, paths, screens, updater
+from . import autostart, fonts, paths, screens, updater
 from .paths import DATA_DIR
 from .theme import (P, GRADIENTS, THEMES, THEME_NAMES, auto_text_color,
                     best_text_color, mix_color, set_theme)
@@ -57,6 +57,7 @@ class SettingsMixin:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=P.bg)
+        self.quiet_window(win)
         self.settings_win = win
         self._settings_chips = {}
         self._settings_panels = {}
@@ -373,6 +374,7 @@ class SettingsMixin:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg="#000000")
+        self.quiet_window(win)
         # 铺满整个虚拟桌面: 尺寸直接按截图来, 位置用虚拟桌面的原点
         vx = win.winfo_vrootx()
         vy = win.winfo_vrooty()
@@ -877,6 +879,7 @@ class SettingsMixin:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=P.bg)
+        self.quiet_window(win)
         self.theme_editor = win
 
         body = tk.Frame(win, bg=P.bg)
@@ -2149,6 +2152,31 @@ class SettingsMixin:
             self.settings_chip(holder, label, self.fold_bar_height() == value,
                                lambda v=value: self.choose_folded_height(v),
                                group="foldh", value=value)
+
+        holder = self.settings_block(panel, "开机自启",
+                                     "登录 Windows 以后自动把待办清单跑起来")
+        started = autostart.is_enabled()
+        self.settings_chip(holder, "开", started,
+                           lambda: self.choose_autostart(True),
+                           group="autostart", value=True)
+        self.settings_chip(holder, "关", not started,
+                           lambda: self.choose_autostart(False),
+                           group="autostart", value=False)
+
+    def choose_autostart(self, value):
+        """切换开机自启, 改不动就把原因弹出来
+
+        :param value: True 打开, False 关闭
+        """
+        value = bool(value)
+        if value == autostart.is_enabled():
+            return
+        problem = autostart.set_enabled(value)
+        if problem:
+            messagebox.showerror("开机自启", problem,
+                                 parent=self.settings_win)
+            return
+        self.restyle_group("autostart", value)
 
     def choose_topmost(self, value):
         """切换总在最前"""

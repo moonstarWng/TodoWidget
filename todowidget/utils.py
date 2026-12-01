@@ -77,6 +77,37 @@ def send_to_bottom(window):
         return False
 
 
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
+
+
+def keep_off_taskbar(window):
+    """让窗口不出现在任务栏(和 Alt+Tab)里
+
+    无边框的悬浮窗本来就不该有任务栏按钮, 但 Tk 重建包装窗口、系统重排
+    任务栏时都可能把它加回来, 所以每个窗口映射时都补一次兜底:
+    加上 WS_EX_TOOLWINDOW、去掉 WS_EX_APPWINDOW, 再发一次 SWP_FRAMECHANGED
+    让系统重新算任务栏按钮。
+
+    :param window: Tk 的根窗口或 Toplevel
+    """
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetParent(window.winfo_id()) or window.winfo_id()
+        if not hwnd:
+            return False
+        ex = user32.GetWindowLongW(hwnd, -20) & 0xFFFFFFFF
+        want = (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+        if want != ex:
+            user32.SetWindowLongW(hwnd, -20, want)
+        # NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED
+        flags = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020
+        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, flags)
+        return True
+    except Exception:
+        return False
+
+
 class AccentPolicy(ctypes.Structure):
     """win32 的 AccentPolicy, 磨砂玻璃用"""
 

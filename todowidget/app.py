@@ -9,7 +9,7 @@ import threading
 import time
 
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 try:
     import pystray
@@ -21,11 +21,11 @@ from .store import Store
 from . import theme as T
 from .anim import Tween, ease_in_out_cubic, mix_hex
 from .listpaint import ListPaintMixin
-from . import fonts, screens
+from . import autostart, fonts, screens
 from .theme import (P, GRADIENTS, apply_palette, best_text_color,
                     brightness, custom_scheme, hex_to_rgb, mix_color,
                     pick_font, set_theme)
-from .utils import HAS_TRAY, make_icon, place_window
+from .utils import HAS_TRAY, keep_off_taskbar, make_icon, place_window
 
 if HAS_TRAY:
     from PIL import Image, ImageChops, ImageDraw, ImageTk
@@ -1887,6 +1887,20 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self.save_conf()
         self.apply_resize_state()
 
+    def toggle_autostart(self):
+        """右键顶栏 / 托盘: 开关开机自启"""
+        self.set_autostart(not autostart.is_enabled())
+
+    def set_autostart(self, value):
+        """设置开机自启, 失败时弹提示
+
+        :param value: True 打开, False 关闭
+        """
+        problem = autostart.set_enabled(bool(value))
+        if problem:
+            messagebox.showerror("开机自启", problem, parent=self.root)
+        return not problem
+
     def apply_resize_state(self):
         """按锁定 / 折叠 决定要不要显示右下角调节柄"""
         locked = bool(getattr(self, "resize_locked", False))
@@ -2236,6 +2250,7 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
             win.withdraw()
             win.overrideredirect(True)
             win.configure(bg="#000000")
+            self.quiet_window(win)
             label = tk.Label(win, bd=0, highlightthickness=0, bg="#000000")
             label.place(x=0, y=0)
             self.skin_win = win
@@ -3815,6 +3830,8 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
                           variable=tk.BooleanVar(value=self.topmost))
         m.add_checkbutton(label="锁定窗口大小", command=self.toggle_resize_lock,
                           variable=tk.BooleanVar(value=self.resize_locked))
+        m.add_checkbutton(label="开机自启", command=self.toggle_autostart,
+                          variable=tk.BooleanVar(value=autostart.is_enabled()))
         m.add_command(label="退出", command=self.quit)
         self.popup_menu(m, e.x_root, e.y_root)
 
@@ -3973,6 +3990,21 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
             return
         shadow.sync(width, height, x, y)
 
+    def quiet_window(self, window):
+        """把窗口从任务栏里摘掉: 现在补一次, 以后每次映射也补一次
+
+        :param window: Tk 的根窗口或 Toplevel
+        """
+        def apply(_event=None):
+            if _event is not None and _event.widget is not window:
+                return
+            keep_off_taskbar(window)
+        try:
+            window.bind("<Map>", apply, add="+")
+        except Exception:
+            pass
+        apply()
+
     def apply_window(self):
         r = self.root
         r.withdraw()
@@ -4001,6 +4033,8 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self.begin_reveal()
         r.deiconify()
         r.lift()
+        # 悬浮窗不进任务栏: 以后每次重新映射也都补一次样式
+        self.quiet_window(r)
         self.make_main_shadow()
         # 阴影最后一个出现: 先挂起, 等皮肤/内容都摆好了再显示
         self.hide_main_shadow()
@@ -4137,6 +4171,9 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
             pystray.MenuItem("锁定窗口大小",
                              lambda: self.call(self.toggle_resize_lock),
                              checked=lambda i: self.resize_locked),
+            pystray.MenuItem("开机自启",
+                             lambda: self.call(self.toggle_autostart),
+                             checked=lambda i: autostart.is_enabled()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("新建任务", lambda: self.call(self.show_and_add)),
             pystray.MenuItem("打开数据文件", lambda: self.call(os.startfile, self.store.path)),

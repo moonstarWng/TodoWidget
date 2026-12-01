@@ -136,6 +136,7 @@ class ListMenuMixin:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=P.bg)
+        self.quiet_window(win)
         self.manage_win = win
 
         body = tk.Frame(win, bg=P.bg)
@@ -515,6 +516,7 @@ class ListMenuMixin:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=P.border)
+        self.quiet_window(win)
         self.prompt_win = win
 
         body = tk.Frame(win, bg=P.bg)

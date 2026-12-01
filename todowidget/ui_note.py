@@ -94,6 +94,7 @@ class NoteMixin:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg=P.note_edge)
+        self.quiet_window(win)
 
         state = {"id": note_id, "item": item, "win": win, "text": None,
                  "editing": True, "raw": item.get("note") or "",
@@ -329,6 +330,7 @@ class NoteMixin:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg="#2b2f3a", padx=1, pady=1)
+        self.quiet_window(win)
         self.image_view = win
 
         panel = tk.Frame(win, bg="#171a21")
