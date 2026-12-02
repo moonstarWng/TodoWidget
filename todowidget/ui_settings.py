@@ -26,7 +26,7 @@ from .paths import DATA_DIR
 from .theme import (P, GRADIENTS, THEMES, THEME_NAMES, auto_text_color,
                     best_text_color, mix_color, set_theme)
 from .shadow import attach_shadow
-from .utils import make_icon, round_corners
+from .utils import make_icon, open_url, round_corners
 
 # 设置窗口里各分类
 SETTINGS_TABS = (("look", "外观"), ("sort", "排序"),
@@ -2206,6 +2206,15 @@ class SettingsMixin:
             updater.version_text(), updater.build_text()),
                  bg=P.bg, fg=P.fg_dim, font=self.f_small).pack(anchor="w",
                                                                pady=(6, 0))
+        self._github_link = tk.Label(
+            block, text="GitHub  github.com/{}".format(updater.GITHUB_REPO),
+            bg=P.bg, fg=P.accent, font=self.f_small, cursor="hand2")
+        self._github_link.pack(anchor="w", pady=(6, 0))
+        self._github_link.bind("<Button-1>", lambda ev: self.open_github())
+        self._github_link.bind("<Enter>",
+                               lambda ev: self.hover_github_link(True))
+        self._github_link.bind("<Leave>",
+                               lambda ev: self.hover_github_link(False))
 
 
         holder = self.settings_block(
@@ -2243,6 +2252,22 @@ class SettingsMixin:
                                        font=self.f_small, justify="left",
                                        anchor="w", wraplength=380)
         self._update_status.pack(fill="x")
+
+    def hover_github_link(self, entering):
+        """GitHub 链接的悬停效果"""
+        try:
+            link_hover = mix_color(P.accent, "#ffffff", 0.3)
+            self._github_link.config(fg=link_hover if entering else P.accent)
+        except Exception:
+            pass
+
+    def open_github(self):
+        """用系统浏览器打开项目主页"""
+        url = "https://github.com/{}".format(updater.GITHUB_REPO)
+        if open_url(url):
+            return
+        messagebox.showerror("打开链接", "没能打开浏览器，地址是：\n" + url,
+                             parent=self.settings_win)
 
     def open_data_folder(self):
         """打开数据目录"""
