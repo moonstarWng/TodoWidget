@@ -44,7 +44,15 @@ Tk 的 bindtags 里带顶层窗口路径：`子控件 <Configure>/<Map>/<Unmap>`
 同色、超采样过的圆角卡片（`shadow.py` 的 card），台阶被同色盖住，看到的是
 卡片的抗锯齿边。圆角半径**不要跟着边框粗细变**。
 
-## 6. 改动流程
+## 6. 版本与产物留存
+
+- **旧 exe 本地最多留 5 个**：放在 `D:\Code\3Part\TodoWidget_old_versions\`，
+  发新版后从最旧的开始删，只保留最近 5 个版本，多的一份都不要留。
+- 打包产物（`build/`、`dist/`、`待办清单.exe`）**一律不进 git**，exe 只发
+  GitHub Releases。历史里曾经提交过 111 个 34 MB 的 exe，把 `.git` 撑到
+  3.4 GB，2026-12-02 已用 git filter-repo 从全部提交里清掉（commit hash 全部变了）。
+
+## 7. 改动流程
 
 改完 → `py -3 -m PyInstaller --noconfirm 待办清单.spec` → 停掉旧进程 →
 覆盖 `待办清单.exe` → 启动 → 提交（`version.py` + `version.txt` 一起 bump）。
