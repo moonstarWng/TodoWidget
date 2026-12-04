@@ -127,7 +127,8 @@ class ListPaintMixin:
         if tag == "item_done":
             return {"font": self.f_item_skin_done, "fg": P.done, "band": None}
         if tag in ("sep", "day"):
-            return {"font": self.f_small_skin, "fg": P.fg_dim, "band": None}
+            return {"font": self.f_small_skin, "fg": P.fg_dim, "band": None,
+                    "arrow": tag == "day"}
         if tag == "empty":
             return {"font": self.f_item, "fg": P.fg_faint, "band": None}
         return {"font": self.f_item_skin, "fg": P.fg, "band": None}
@@ -231,7 +232,7 @@ class ListPaintMixin:
                     draw.rectangle([left, top, left + width - 1, top + height - 1],
                                    fill=(color[0], color[1], color[2], alpha))
                 # 分组三角
-                if band == BAND_GROUP:
+                if band == BAND_GROUP or style.get("arrow"):
                     self.list_paint_triangle(draw, iid, left, top, height,
                                              style["fg"])
                 # 正文

@@ -3,6 +3,7 @@
 
 import os
 import time
+from datetime import datetime, timedelta
 
 from . import screens, updater
 from .app import TodoApp
@@ -420,6 +421,37 @@ def run_selftest():
     check("按时间排序出现日期隔板", sep_count > 0)
     app.on_press(FakeEvent(app.tree, 120, 10))
     check("按时间排序时不能拖动", app._drag_src is None)
+
+    # 已完成按 天/月/年 三层收纳: 本月按天, 今年往月按月, 往年按年
+    now = datetime.now()
+    today = now.strftime("%Y-%m-%d")
+    first_month = now.replace(day=1)
+    prev_month_day = (first_month - timedelta(days=1)).strftime("%Y-%m-%d")
+    prev_year_day = (first_month.replace(month=1)
+                     - timedelta(days=1)).strftime("%Y-%m-%d")
+    fake_roots = [
+        {"done": True, "completed_at": today + " 09:00:00"},
+        {"done": True, "completed_at": prev_month_day + " 09:00:00"},
+        {"done": True, "completed_at": prev_year_day + " 09:00:00"},
+    ]
+    group_tree = app.done_group_tree(fake_roots)
+    today_nodes = [n for n in group_tree
+                   if n["kind"] == "day" and n["key"] == today]
+    check("本月已完成按天收纳", bool(today_nodes))
+    if prev_month_day[:4] == now.strftime("%Y"):
+        month_nodes = [n for n in group_tree
+                       if n["kind"] == "month"
+                       and n["key"] == prev_month_day[:7]]
+        check("今年往月已完成按月收纳, 月里再分天",
+              bool(month_nodes) and bool(month_nodes[0]["children"]))
+    year_nodes = [n for n in group_tree
+                  if n["kind"] == "year" and n["key"] == prev_year_day[:4]]
+    nested = bool(year_nodes) and bool(year_nodes[0]["children"])
+    if nested:
+        nested = bool(year_nodes[0]["children"][0]["children"])
+    check("往年已完成按年收纳, 年里再分月、再分天", nested)
+    old_label = app.done_group_label({"kind": "day", "key": prev_year_day})
+    check("往日的天分组标题是完整日期", old_label == prev_year_day)
     app.sort_mode = "manual"
     app.refresh()
     settle()

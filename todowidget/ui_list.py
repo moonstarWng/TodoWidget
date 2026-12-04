@@ -32,6 +32,92 @@ class ListViewMixin:
             return "昨天 · " + day[5:]
         return day
 
+    # ---------------- 已完成按 天/月/年 收纳 ----------------
+    def done_group_child(self, pool, kind, key):
+        """在一层分组里找(没有就新建)一个分组节点
+
+        :param pool: 这一层的分组列表
+        :param kind: day / month / year
+        :param key: 日期、月份或年份
+        """
+        for node in pool:
+            if node["kind"] == kind and node["key"] == key:
+                return node
+        node = {"kind": kind, "key": key, "items": [], "children": []}
+        pool.append(node)
+        return node
+
+    def done_group_tree(self, roots):
+        """把已完成条目整理成 天/月/年 三层分组
+
+        本月的按天放最外层; 今年往月的按月放最外层, 月里再分天;
+        往年的按年放最外层, 年里再分月、再分天。
+
+        :param roots: 已完成页签的根条目(已按完成时间排好)
+        """
+        now = datetime.now()
+        this_month = now.strftime("%Y-%m")
+        this_year = now.strftime("%Y")
+        tree = []
+        unknown = []
+        for it in roots:
+            day = self.item_time(it)[:10]
+            if len(day) < 10:
+                unknown.append(it)
+                continue
+            year = day[:4]
+            month = day[:7]
+            if month == this_month:
+                node = self.done_group_child(tree, "day", day)
+                node["items"].append(it)
+                continue
+            if year == this_year:
+                node = self.done_group_child(tree, "month", month)
+            else:
+                year_node = self.done_group_child(tree, "year", year)
+                node = self.done_group_child(year_node["children"],
+                                             "month", month)
+            day_node = self.done_group_child(node["children"], "day", day)
+            day_node["items"].append(it)
+        if unknown:
+            tree.append({"kind": "day", "key": "未知", "items": unknown,
+                         "children": []})
+        return tree
+
+    def done_group_count(self, node):
+        """一个分组里一共收了多少条
+
+        :param node: 分组节点
+        """
+        total = len(node["items"])
+        for child in node["children"]:
+            total += self.done_group_count(child)
+        return total
+
+    def done_group_label(self, node):
+        """分组标题上的文字
+
+        :param node: 分组节点
+        """
+        if node["kind"] != "day":
+            return node["key"]
+        if node["key"] == "未知":
+            return "未知日期"
+        return self.format_day(node["key"])
+
+    def done_group_default_open(self, node):
+        """分组默认展开还是收起
+
+        按天的分组默认展开; 收进月/年里的默认收起, 要看得自己点开。
+
+        :param node: 分组节点
+        """
+        if getattr(self, "_days_collapsed", False):
+            return False
+        if getattr(self, "_days_expanded", False):
+            return True
+        return node["kind"] == "day"
+
     def ordered_roots(self):
         """当前页签要显示的根条目; 钉住的排最前, 按时间模式时再按时间排"""
         want_done = self.tab == "done"
@@ -126,29 +212,26 @@ class ListViewMixin:
             for kid in self.pinned_first(kids):
                 insert_item(iid, kid, kids)
 
+        def insert_group(parent_iid, node):
+            group_iid = "__{}__{}".format(node["kind"], node["key"])
+            count = self.done_group_count(node)
+            label = "  {}  ·  {}".format(self.done_group_label(node), count)
+            is_open = self._group_open.get(
+                group_iid, self.done_group_default_open(node))
+            t.insert(parent_iid, "end", iid=group_iid, tags=("day",),
+                     text="" if paint else label, open=is_open)
+            if paint:
+                self._row_text[group_iid] = label.strip()
+            for it in node["items"]:
+                insert_item(group_iid, it, self.store.items)
+            for child in node["children"]:
+                insert_group(group_iid, child)
+
         roots = self.ordered_roots()
         if self.sort_mode == "time" and self.tab == "done":
-            # 已完成页按完成日期收纳成一个个可折叠的分组
-            day_order = []
-            day_items = {}
-            for it in roots:
-                day = self.item_time(it)[:10] or "未知"
-                if day not in day_items:
-                    day_items[day] = []
-                    day_order.append(day)
-                day_items[day].append(it)
-            for day in day_order:
-                group = day_items[day]
-                group_iid = "__day__" + day
-                default_open = not getattr(self, "_days_collapsed", False)
-                is_open = self._day_open.get(day, default_open)
-                label = "  {}  ·  {}".format(self.format_day(day), len(group))
-                t.insert("", "end", iid=group_iid, tags=("day",),
-                         text="" if paint else label, open=is_open)
-                if paint:
-                    self._row_text[group_iid] = label.strip()
-                for it in group:
-                    insert_item(group_iid, it, self.store.items)
+            # 已完成页按 天/月/年 三层收纳: 本月按天, 今年往月按月, 往年按年
+            for node in self.done_group_tree(roots):
+                insert_group("", node)
         elif self.sort_mode == "time":
             shown_day = None
             for it in roots:
@@ -211,8 +294,8 @@ class ListViewMixin:
 
     def set_open(self, val):
         iid = self.tree.focus()
-        if iid.startswith("__day__"):
-            self._day_open[iid[len("__day__"):]] = val
+        if iid.startswith(("__day__", "__month__", "__year__")):
+            self._group_open[iid] = val
             return
         ref = self._refs.get(iid)
         if ref:
@@ -381,7 +464,8 @@ class ListViewMixin:
                 it["open"] = not val
         # 按日期收纳的分组跟着一起收/展开
         self._days_collapsed = val
-        self._day_open = {}
+        self._days_expanded = not val
+        self._group_open = {}
         self.refresh(sync_open=False)
 
     def toggle_collapse_all(self):

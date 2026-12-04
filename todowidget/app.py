@@ -193,8 +193,9 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self._title_swapped = False
         self.tab = self.conf.get("tab", "pending")
         self.sort_mode = self.conf.get("sort_mode", "manual")
-        self._day_open = {}
+        self._group_open = {}
         self._days_collapsed = False
+        self._days_expanded = False
         self.theme = self.conf.get("theme", "dark")
         self.accent = self.conf.get("accent") or None
         self.custom_themes = self.conf.get("themes") or []
