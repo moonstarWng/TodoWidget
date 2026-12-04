@@ -279,7 +279,11 @@ class SettingsMixin:
             self.pulse_settings()
 
     def pulse_settings(self):
-        """设置窗口抖两下、边框亮一下, 提示"先把设置处理完" """
+        """设置开着时点到主界面: 窗口边缘和标题栏轻轻亮一下
+
+        不做位移、不做整块变色: 只按缓入缓出把强调色混进去再退回来,
+        看起来像"边框呼吸一下", 不会像窗口在抖或者闪坏。
+        """
         win = self.settings_win
         if win is None:
             return
@@ -291,39 +295,32 @@ class SettingsMixin:
             win.focus_force()
         except Exception:
             pass
-        try:
-            start_x, start_y = win.winfo_x(), win.winfo_y()
-        except Exception:
-            return
-        try:
-            win.configure(bg=P.accent)
-        except Exception:
-            pass
-        self.tint_settings_head(P.accent)
-        steps = [6, -6, 4, -4, 0]
+        steps = 18
 
-        def step():
+        def frame(index=0):
             if self.settings_win is not win:
                 self._settings_pulse_job = None
                 return
-            if not steps:
+            if index > steps:
                 try:
-                    win.geometry("+{}+{}".format(start_x, start_y))
                     win.configure(bg=P.bg)
                 except Exception:
                     pass
                 self.tint_settings_head(P.head)
                 self._settings_pulse_job = None
                 return
-            dx = steps.pop(0)
+            # 0 → 1 → 0 的三角缓动, 起落都慢, 中间最亮
+            ratio = index / float(steps)
+            glow = 1.0 - abs(2.0 * ratio - 1.0)
             try:
-                win.geometry("+{}+{}".format(start_x + dx, start_y))
+                win.configure(bg=mix_color(P.bg, P.accent, 0.8 * glow))
             except Exception:
-                self._settings_pulse_job = None
-                return
-            self._settings_pulse_job = win.after(24, step)
+                pass
+            self.tint_settings_head(mix_color(P.head, P.accent, 0.35 * glow))
+            self._settings_pulse_job = win.after(
+                18, lambda: frame(index + 1))
 
-        self._settings_pulse_job = win.after(0, step)
+        self._settings_pulse_job = win.after(0, frame)
 
     def tint_settings_head(self, color):
         """把设置窗口的标题栏临时换个底色(点主界面时闪一下)
