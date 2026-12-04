@@ -112,6 +112,22 @@ def subtree_contains(item, item_id):
     return False
 
 
+def find_bucket(items, item_id):
+    """找到某条任务所在的列表和下标（递归）
+
+    :param items: 某一层的任务列表
+    :param item_id: 任务 id
+    :return: (所在的 list, 下标) 或 (None, -1)
+    """
+    for index, it in enumerate(items):
+        if it.get("id") == item_id:
+            return items, index
+        bucket, found = find_bucket(it.get("children") or [], item_id)
+        if bucket is not None:
+            return bucket, found
+    return None, -1
+
+
 def make_item(text):
     """新建一条任务
 

@@ -1,19 +1,45 @@
 # -*- coding: utf-8 -*-
 """H5 前端和 Python 后端之间的桥
 
-界面只负责画和交互，数据读写、组状态归一化都留在这边，
-这样新的 H5 前端和老的 Tk 前端可以共用同一份 SQLite 数据。
+界面只负责画和交互；配色、配置、数据读写全部沿用老 Tk 版那一套：
+- 数据：todowidget.store（同一份 SQLite）
+- 配置：todo_config.json（主题、排序、页签、窗口位置…）
+- 配色：todowidget.theme（内置 / 渐变 / 自定义配色）
+这样两个前端的行为和外观才能对得上。
 """
 
+import base64
 import json
 import os
+import shutil
 
-from todowidget.paths import DATA_DIR, DB_FILE
+from PIL import Image
+
+from todowidget.paths import CONF_FILE, DATA_DIR, DB_FILE
 from todowidget.store import Store, leaf_stats, now_str
+from todowidget.theme import (GRADIENTS, LIST_COLORS, P, TAB_COLORS, THEMES,
+                              THEME_NAMES, apply_palette, best_text_color,
+                              contrast_ratio, custom_scheme, hex_to_rgb,
+                              mix_color, set_theme)
 from todowidget.version import APP_VERSION
 
-from .service import (make_item, normalize, pinned_first, remove,
+from .service import (find_bucket, make_item, normalize, pinned_first, remove,
                       set_all_open, subtree_contains, toggle)
+
+CONF_DEFAULTS = {
+    "theme": "dark",
+    "accent": None,
+    "sort_mode": "manual",
+    "tab": "pending",
+    "show_stat": True,
+    "topmost": True,
+    "resize_locked": False,
+    "collapsed": False,
+    "folded_height": 40,
+    "themes": [],
+    "favorites": [],
+    "geom": "",
+}
 
 
 class WebBackend:
@@ -21,15 +47,16 @@ class WebBackend:
 
     def __init__(self, db_path=None, conf_path=None):
         self.db_path = db_path or DB_FILE
-        self.conf_path = conf_path or os.path.join(DATA_DIR, "web_config.json")
+        self.conf_path = conf_path or CONF_FILE
         self.store = Store(self.db_path, import_json=not db_path)
         self.store.purge_deleted(30)
         self.store.ensure_current()
         self.conf = self.load_conf()
         self.window = None
+        self._image_cache = {}
 
     def bind(self, window):
-        """记住窗口对象，供最小化/隐藏使用
+        """记住窗口对象，供最小化/隐藏/折叠使用
 
         :param window: pywebview 窗口
         """
@@ -37,46 +64,327 @@ class WebBackend:
 
     # ---------------- 配置 ----------------
     def load_conf(self):
-        """读 Web 前端自己的配置（主题、大小、当前页签）"""
-        try:
-            with open(self.conf_path, encoding="utf-8") as f:
-                data = json.load(f)
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
+        """读 todo_config.json，字段缺了就用默认值补齐"""
+        data = {}
+        for path in (self.conf_path, self.conf_path + ".bak"):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data = loaded
+                    break
+            except Exception:
+                continue
+        merged = dict(CONF_DEFAULTS)
+        merged.update(data)
+        return merged
 
     def save_conf(self):
-        """写回 Web 前端配置"""
+        """原子写配置：临时文件 + 替换，并留一份 .bak"""
+        tmp = self.conf_path + ".tmp"
         try:
             folder = os.path.dirname(os.path.abspath(self.conf_path))
             if folder and not os.path.isdir(folder):
                 os.makedirs(folder, exist_ok=True)
-            with open(self.conf_path, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.conf, f, ensure_ascii=False, indent=1)
+            if os.path.exists(self.conf_path):
+                try:
+                    shutil.copy2(self.conf_path, self.conf_path + ".bak")
+                except OSError:
+                    pass
+            os.replace(tmp, self.conf_path)
         except Exception:
-            pass
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
 
     def set_conf(self, values):
-        """更新一部分界面偏好并返回最新快照
+        """更新一部分配置并返回最新快照
 
         :param values: 要合并进配置的键值
         """
         if isinstance(values, dict):
             self.conf.update(values)
             self.save_conf()
-        return self.snapshot()
+        return self.state()
+
+    # ---------------- 配色 ----------------
+    def custom_themes(self):
+        """配置里的自定义配色列表"""
+        themes = self.conf.get("themes")
+        return themes if isinstance(themes, list) else []
+
+    def custom_theme(self, key=None):
+        """按 key 找自定义配色
+
+        :param key: 形如 custom:xxxx
+        """
+        key = key or self.conf.get("theme") or "dark"
+        if not str(key).startswith("custom:"):
+            return None
+        theme_id = str(key)[len("custom:"):]
+        for theme in self.custom_themes():
+            if theme.get("id") == theme_id:
+                return theme
+        return None
+
+    def gradient_theme(self, key=None):
+        """按 key 找内置渐变配色
+
+        :param key: 形如 gradient:deep_sea
+        """
+        key = key or self.conf.get("theme") or "dark"
+        if not str(key).startswith("gradient:"):
+            return None
+        return GRADIENTS.get(str(key)[len("gradient:"):])
+
+    def theme_image_path(self, custom):
+        """自定义配色的背景图绝对路径
+
+        :param custom: 自定义配色
+        """
+        path = (custom or {}).get("image") or ""
+        if not path:
+            return ""
+        if os.path.isabs(path):
+            return path if os.path.exists(path) else ""
+        full = os.path.join(DATA_DIR, path.replace("/", os.sep))
+        return full if os.path.exists(full) else ""
+
+    def skin_spec(self):
+        """当前是不是图片/渐变皮肤"""
+        grad = self.gradient_theme()
+        if grad is not None:
+            return {"mode": "gradient", "start": grad.get("start"),
+                    "end": grad.get("end"), "angle": grad.get("angle"),
+                    "alpha": float(grad.get("alpha") or 0.0),
+                    "accent": grad.get("accent"), "fg": grad.get("fg")}
+        custom = self.custom_theme()
+        if custom is None:
+            return None
+        mode = custom.get("mode") or ("image" if custom.get("image") else "solid")
+        if mode == "gradient":
+            return {"mode": "gradient",
+                    "start": custom.get("grad_start") or custom.get("bg"),
+                    "end": custom.get("grad_end") or custom.get("bg"),
+                    "angle": custom.get("grad_angle") or "vertical",
+                    "alpha": float(custom.get("alpha") or 0.0),
+                    "accent": custom.get("accent"), "fg": custom.get("fg"),
+                    "custom": custom}
+        if mode == "image" and self.theme_image_path(custom):
+            return {"mode": "image", "path": self.theme_image_path(custom),
+                    "alpha": float(custom.get("alpha") or 0.0),
+                    "zoom": float(custom.get("zoom") or 1.0),
+                    "offset": custom.get("offset") or [0.0, 0.0],
+                    "accent": custom.get("accent"), "fg": custom.get("fg"),
+                    "custom": custom}
+        return None
+
+    def average_color(self, path):
+        """图片主题取平均色（跟 Tk 版一样缩到 8x8 再平均）
+
+        :param path: 图片路径
+        """
+        try:
+            image = Image.open(path).convert("RGB").resize((8, 8), Image.BILINEAR)
+            pixels = list(image.getdata())
+            average = []
+            for index in range(3):
+                total = sum(pixel[index] for pixel in pixels)
+                average.append(int(round(total / float(len(pixels)))))
+            return tuple(average)
+        except Exception:
+            return None
+
+    def image_data_url(self, path):
+        """把皮肤图片转成 data URL 给页面用（最多 1600 长边）
+
+        :param path: 图片路径
+        """
+        cached = self._image_cache.get(path)
+        if cached is not None:
+            return cached
+        try:
+            image = Image.open(path).convert("RGB")
+            image.thumbnail((1600, 1600), Image.LANCZOS)
+            import io
+            buffer = io.BytesIO()
+            image.save(buffer, format="JPEG", quality=88)
+            data = base64.b64encode(buffer.getvalue()).decode("ascii")
+            url = "data:image/jpeg;base64," + data
+            self._image_cache[path] = url
+            return url
+        except Exception:
+            return ""
+
+    def theme_extras(self, theme_key=None):
+        """当前配色自带的外观细节（边框 / 顶栏底栏）"""
+        defaults = {"font_cn": "", "font_latin": "",
+                    "radius": 0, "border_mode": "none", "border_width": 2,
+                    "border_color": "#3b7cf6", "border_color2": "#8a5cf6",
+                    "bars_split": False, "bars_color": "#17181d",
+                    "bars_color2": "#2b2e38", "bars_text": "", "bars_grad": False,
+                    "bars_angle": "vertical",
+                    "header_color": "#17181d", "footer_color": "#17181d"}
+        key = theme_key or self.conf.get("theme") or "dark"
+        custom = self.custom_theme(key)
+        if custom is None:
+            builtin = THEMES.get(key) or {}
+            if builtin.get("bars_split"):
+                color = self.conf.get("accent") or builtin.get("bars_color")
+                color2 = self.conf.get("accent") or builtin.get("bars_color2")
+                extras = dict(defaults)
+                extras.update(bars_split=True, bars_color=color,
+                              bars_color2=color2,
+                              bars_text=builtin.get("bars_text") or "",
+                              bars_grad=bool(builtin.get("bars_grad")),
+                              bars_angle=builtin.get("bars_angle") or "vertical",
+                              header_color=color, footer_color=color)
+                return extras
+            return defaults
+        border = custom.get("border") or {}
+        if "bars_split" in custom:
+            split = bool(custom.get("bars_split"))
+            color = custom.get("bars_color") or "#17181d"
+            color2 = custom.get("bars_color2") or color
+            grad = bool(custom.get("bars_grad"))
+            angle = custom.get("bars_angle") or "vertical"
+        else:
+            split = bool(custom.get("header_split") or custom.get("footer_split"))
+            color = custom.get("header_color") or "#17181d"
+            color2 = custom.get("footer_color") or color
+            grad = False
+            angle = "vertical"
+        return {
+            "font_cn": custom.get("font_cn") or "",
+            "font_latin": custom.get("font_latin") or "",
+            "radius": max(0, min(14, int(custom.get("radius") or 0))),
+            "border_mode": border.get("mode") if border.get("mode") in
+            ("none", "solid", "gradient") else "none",
+            "border_width": max(0, min(8, int(border.get("width") or 2))),
+            "border_color": border.get("color") or "#3b7cf6",
+            "border_color2": border.get("color2") or "#8a5cf6",
+            "bars_split": split, "bars_color": color, "bars_color2": color2,
+            "bars_text": "", "bars_grad": grad, "bars_angle": angle,
+            "header_color": color, "footer_color": color,
+        }
+
+    def bar_colors(self, extras):
+        """顶/底栏上的文字色（撞色主题用撞色的另一只颜色）"""
+        if not extras.get("bars_split"):
+            return None
+        back = extras.get("bars_color") or "#17181d"
+        if extras.get("bars_grad"):
+            back = mix_color(extras.get("bars_color") or back,
+                             extras.get("bars_color2") or back, 0.5)
+        if extras.get("bars_text"):
+            base = extras["bars_text"]
+        else:
+            base = str(P.fg)
+            if contrast_ratio(base, back) < 3.0:
+                base = best_text_color(back)
+        return {"fg": base,
+                "dim": mix_color(base, back, 0.25),
+                "faint": mix_color(base, back, 0.45)}
+
+    def palette(self):
+        """按老 Tk 版的规则算出当前全部颜色"""
+        theme_key = self.conf.get("theme") or "dark"
+        accent = self.conf.get("accent")
+        custom = self.custom_theme(theme_key)
+        grad = self.gradient_theme(theme_key)
+        if grad is not None:
+            mid = mix_color(grad.get("start") or "#17181d",
+                            grad.get("end") or "#2a2a40", 0.5)
+            apply_palette(custom_scheme(mid, grad.get("accent") or "#5b9cff",
+                                        grad.get("fg") or None))
+        elif custom is not None:
+            bg = custom.get("bg") or "#17181d"
+            mode = custom.get("mode") or ("image" if custom.get("image") else "solid")
+            if mode == "gradient":
+                bg = mix_color(custom.get("grad_start") or bg,
+                               custom.get("grad_end") or bg, 0.5)
+            elif mode == "image":
+                average = self.average_color(self.theme_image_path(custom))
+                if average is not None:
+                    bg = "#{:02x}{:02x}{:02x}".format(*average)
+            apply_palette(custom_scheme(bg, custom.get("accent") or "#5b9cff",
+                                        custom.get("fg") or None))
+        else:
+            set_theme(theme_key, accent)
+        skin = self.skin_spec()
+        if skin is not None:
+            P.done = mix_color(P.fg, P.bg, 0.35)
+            P.fg_dim = mix_color(P.fg, P.bg, 0.22)
+            P.fg_faint = mix_color(P.fg, P.bg, 0.45)
+        extras = self.theme_extras(theme_key)
+        bars = self.bar_colors(extras)
+        header_bg = extras["bars_color"] if extras.get("bars_split") else P.head
+        footer_bg = extras["bars_color"] if extras.get("bars_split") else P.bg
+        if extras.get("bars_grad"):
+            # 渐变栏交给页面画渐变，帧本身的底色用中间色兜底
+            mid = mix_color(extras.get("bars_color") or P.head,
+                            extras.get("bars_color2") or P.head, 0.5)
+            header_bg = mid
+            footer_bg = mid
+        return {
+            "bg": P.bg, "bg_alt": P.bg_alt, "head": P.head,
+            "border": P.border, "group_bg": P.group_bg, "hover": P.hover,
+            "fg": P.fg, "fg_dim": P.fg_dim, "fg_faint": P.fg_faint,
+            "accent": P.accent, "done": P.done, "group": P.group, "sel": P.sel,
+            "tab_done": TAB_COLORS.get("done") or P.accent,
+            "head_bg": header_bg, "foot_bg": footer_bg,
+            "head_fg": bars["fg"] if bars else P.fg,
+            "head_dim": bars["dim"] if bars else P.fg_dim,
+            "head_faint": bars["faint"] if bars else P.fg_faint,
+            "bars_split": bool(extras.get("bars_split")),
+            "bars_color": extras.get("bars_color"),
+            "bars_color2": extras.get("bars_color2"),
+            "bars_grad": bool(extras.get("bars_grad")),
+            "bars_angle": extras.get("bars_angle") or "vertical",
+            "skin": self.skin_public(skin),
+        }
+
+    def skin_public(self, skin):
+        """给页面的皮肤说明（图片转 data URL）"""
+        if skin is None:
+            return None
+        data = {"mode": skin["mode"], "alpha": skin.get("alpha") or 0.0}
+        if skin["mode"] == "gradient":
+            data.update(start=skin.get("start"), end=skin.get("end"),
+                        angle=skin.get("angle") or "vertical")
+        else:
+            data.update(url=self.image_data_url(skin.get("path") or ""),
+                        zoom=skin.get("zoom") or 1.0,
+                        offset=skin.get("offset") or [0.0, 0.0])
+        return data
+
+    def theme_choices(self):
+        """设置里要显示的全部配色"""
+        choices = [{"key": key, "name": label, "kind": "builtin"}
+                   for key, label in THEME_NAMES]
+        for theme in self.custom_themes():
+            choices.append({"key": "custom:" + str(theme.get("id")),
+                            "name": theme.get("name") or "自定义",
+                            "kind": "custom"})
+        for key, spec in GRADIENTS.items():
+            choices.append({"key": "gradient:" + key,
+                            "name": spec.get("name") or key, "kind": "gradient"})
+        return choices
 
     # ---------------- 快照 ----------------
-    def snapshot(self):
-        """把当前数据整理成前端直接能渲染的结构"""
+    def state(self):
+        """当前清单、任务树、计数、配色、配置，一次给前端"""
         lists = []
         for lst in self.store.visible_lists():
             lists.append({
                 "id": lst["id"],
                 "name": lst["name"],
-                "color": lst.get("color") or "#5b9cff",
-                "items": [self.item_json(it)
-                          for it in pinned_first(lst["items"])],
+                "color": lst.get("color") or LIST_COLORS[0],
+                "items": [self.item_json(it) for it in lst["items"]],
             })
         pending = 0
         done = 0
@@ -85,19 +393,23 @@ class WebBackend:
                 done += 1
             else:
                 pending += 1
+        leaf_done, leaf_total = leaf_stats({"children": self.store.items})
         return {
             "lists": lists,
             "current": self.store.current,
             "counts": {"pending": pending, "done": done},
+            "progress": [leaf_done, leaf_total],
             "conf": self.conf,
+            "palette": self.palette(),
+            "themes": self.theme_choices(),
+            "list_colors": list(LIST_COLORS),
+            "hidden_count": len(self.store.hidden_lists()),
+            "deleted_count": len(self.store.deleted_lists()),
             "version": APP_VERSION,
         }
 
     def item_json(self, it):
-        """单个任务节点的前端结构
-
-        :param it: 任务节点
-        """
+        """单个任务节点的前端结构"""
         kids = it.get("children") or []
         node = {
             "id": it["id"],
@@ -105,10 +417,11 @@ class WebBackend:
             "done": bool(it.get("done")),
             "open": bool(it.get("open", True)),
             "pinned": bool(it.get("pinned")),
-            "completed": it.get("completed_at") or "",
             "created": it.get("created_at") or "",
+            "completed": it.get("completed_at") or "",
             "note": bool((it.get("note") or "").strip()),
-            "children": [self.item_json(k) for k in pinned_first(kids)],
+            "note_pinned": bool(it.get("note_pinned")),
+            "children": [self.item_json(k) for k in kids],
         }
         if kids:
             d, n = leaf_stats(it)
@@ -117,54 +430,52 @@ class WebBackend:
 
     def bootstrap(self):
         """页面加载时拉一次全量数据"""
-        return self.snapshot()
+        return self.state()
 
     # ---------------- 清单 ----------------
     def select_list(self, list_id):
-        """切换当前清单
-
-        :param list_id: 清单 id
-        """
         if self.store.select(list_id):
             self.store.save()
-        return self.snapshot()
+        return self.state()
+
+    def cycle_list(self, step):
+        """切到下一个 / 上一个清单（首尾循环）
+
+        :param step: 1 下一个，-1 上一个
+        """
+        lists = self.store.visible_lists()
+        if len(lists) < 2:
+            return self.state()
+        ids = [item.get("id") for item in lists]
+        try:
+            index = ids.index(self.store.current)
+        except ValueError:
+            index = 0
+        target = ids[(index + int(step)) % len(ids)]
+        if target != self.store.current:
+            self.store.select(target)
+            self.store.save()
+        return self.state()
 
     def add_list(self, name):
-        """新建清单并切过去
-
-        :param name: 清单名
-        """
         lst = self.store.add_list(name)
         self.store.save()
-        data = self.snapshot()
+        data = self.state()
         data["new_list"] = lst["id"]
         return data
 
     def rename_list(self, list_id, name):
-        """重命名清单
-
-        :param list_id: 清单 id
-        :param name: 新名字
-        """
         if self.store.rename_list(list_id, name):
             self.store.save()
-        return self.snapshot()
+        return self.state()
 
     def delete_list(self, list_id):
-        """删除清单（软删除，保留 30 天）
-
-        :param list_id: 清单 id
-        """
         if self.store.delete_list_soft(list_id):
             self.store.save()
-        return self.snapshot()
+        return self.state()
 
     # ---------------- 任务 ----------------
     def add_item(self, parent_id=""):
-        """新建任务；parent_id 为空就加到根层
-
-        :param parent_id: 父任务 id
-        """
         item = make_item("新任务")
         parent = self.store.find_item(parent_id) if parent_id else None
         if parent is not None:
@@ -174,80 +485,73 @@ class WebBackend:
             self.store.items.append(item)
         normalize(self.store.items)
         self.store.save()
-        data = self.snapshot()
+        data = self.state()
         data["new_id"] = item["id"]
         return data
 
     def set_text(self, item_id, text):
-        """改任务文字
-
-        :param item_id: 任务 id
-        :param text: 新文字
-        """
         item = self.store.find_item(item_id)
         if item is not None:
             item["text"] = (text or "").strip() or "未命名"
             self.store.save()
-        return self.snapshot()
+        return self.state()
 
     def toggle_item(self, item_id):
-        """勾选/取消勾选（组会跟着子项一起变）
-
-        :param item_id: 任务 id
-        """
         item = self.store.find_item(item_id)
         if item is not None:
             toggle(item, not item.get("done"), now_str())
             normalize(self.store.items)
             self.store.save()
-        return self.snapshot()
+        return self.state()
 
     def set_open(self, item_id, value):
-        """展开/收起一个组
-
-        :param item_id: 任务 id
-        :param value: True 展开
-        """
         item = self.store.find_item(item_id)
         if item is not None:
             item["open"] = bool(value)
             self.store.save()
-        return self.snapshot()
+        return self.state()
 
     def set_all_open(self, value):
-        """一次展开/收起所有组
-
-        :param value: True 展开
-        """
         set_all_open(self.store.items, value)
         self.store.save()
-        return self.snapshot()
+        return self.state()
 
     def toggle_pin(self, item_id):
-        """置顶/取消置顶
-
-        :param item_id: 任务 id
-        """
         item = self.store.find_item(item_id)
         if item is not None:
             item["pinned"] = not item.get("pinned")
             self.store.save()
-        return self.snapshot()
+        return self.state()
 
     def delete_item(self, item_id):
-        """删除任务（连同子项）
-
-        :param item_id: 任务 id
-        """
         for lst in self.store.lists:
             if remove(lst["items"], item_id):
                 break
         normalize(self.store.items)
         self.store.save()
-        return self.snapshot()
+        return self.state()
+
+    def move_task(self, item_id, delta):
+        """手动排序：上移 / 下移（同一层内）
+
+        :param item_id: 任务 id
+        :param delta: -1 上移，1 下移
+        """
+        if (self.conf.get("sort_mode") or "manual") != "manual":
+            return self.state()
+        for lst in self.store.lists:
+            bucket, index = find_bucket(lst["items"], item_id)
+            if bucket is None:
+                continue
+            target = index + int(delta)
+            if 0 <= target < len(bucket):
+                bucket[index], bucket[target] = bucket[target], bucket[index]
+                self.store.save()
+            break
+        return self.state()
 
     def move_item(self, item_id, parent_id, index):
-        """把任务挪到某一层的指定位置
+        """把任务挪到某一层的指定位置（拖拽用）
 
         :param item_id: 任务 id
         :param parent_id: 目标父任务 id；空字符串表示根层
@@ -255,10 +559,10 @@ class WebBackend:
         """
         item = self.store.find_item(item_id)
         if item is None:
-            return self.snapshot()
+            return self.state()
         if parent_id and (parent_id == item_id
                           or subtree_contains(item, parent_id)):
-            return self.snapshot()
+            return self.state()
         for lst in self.store.lists:
             remove(lst["items"], item_id)
         target = self.store.find_item(parent_id) if parent_id else None
@@ -271,47 +575,121 @@ class WebBackend:
         bucket.insert(index, item)
         normalize(self.store.items)
         self.store.save()
-        return self.snapshot()
+        return self.state()
+
+    # ---------------- 便签 ----------------
+    def get_note(self, item_id):
+        """取便签内容
+
+        :param item_id: 任务 id
+        """
+        item = self.store.find_item(item_id)
+        if item is None:
+            return None
+        return {"id": item_id, "text": item.get("note") or "",
+                "pinned": bool(item.get("note_pinned")),
+                "pos": item.get("note_pos") or "",
+                "size": item.get("note_size") or ""}
+
+    def set_note(self, item_id, text):
+        """保存便签文字
+
+        :param item_id: 任务 id
+        :param text: 便签内容
+        """
+        item = self.store.find_item(item_id)
+        if item is not None:
+            item["note"] = text or ""
+            self.store.save()
+        return self.state()
 
     # ---------------- 窗口 ----------------
     def minimize(self):
-        """最小化窗口"""
         if self.window is not None:
             self.window.minimize()
 
     def hide(self):
-        """藏到托盘"""
+        self.save_geometry()
         if self.window is not None:
             self.window.hide()
 
     def quit(self):
-        """退出程序"""
+        self.save_geometry()
         if self.window is not None:
             self.window.destroy()
 
-    def resize(self, width, height):
-        """调整窗口大小（界面右下角拖拽用）
+    def save_geometry(self):
+        """把窗口大小/位置记进配置"""
+        if self.window is None:
+            return
+        try:
+            width = int(self.window.width)
+            height = int(self.window.height)
+            x = int(self.window.x)
+            y = int(self.window.y)
+            self.conf["geom"] = "{}x{}+{}+{}".format(width, height, x, y)
+            self.save_conf()
+        except Exception:
+            pass
 
-        :param width: 宽
-        :param height: 高
-        """
-        w = max(320, min(900, int(width)))
-        h = max(380, min(900, int(height)))
-        self.conf["width"] = w
-        self.conf["height"] = h
-        self.save_conf()
+    def resize(self, width, height):
+        w = max(270, min(1200, int(width)))
+        h = max(220, min(1200, int(height)))
         if self.window is not None:
             self.window.resize(w, h)
 
+    def set_folded(self, folded):
+        """收起 / 展开（只改高度，宽度尽量保持）"""
+        folded = bool(folded)
+        if self.window is None:
+            return self.state()
+        if folded and not self.conf.get("collapsed"):
+            self.save_geometry()
+        self.conf["collapsed"] = folded
+        self.save_conf()
+        try:
+            if folded:
+                height = max(24, int(self.conf.get("folded_height") or 40))
+                self.window.resize(self.window.width, height)
+            else:
+                width, height = self.parse_geom(self.conf.get("geom"))
+                self.window.resize(width or 275, height or 473)
+        except Exception:
+            pass
+        return self.state()
+
+    def parse_geom(self, geom):
+        """'275x473+10+20' -> (275, 473, 10, 20)"""
+        text = str(geom or "")
+        try:
+            size, x, y = text.replace("+", " ").replace("-", " -").split()
+            width, height = size.split("x")
+            return int(width), int(height), int(x), int(y)
+        except Exception:
+            return 0, 0, 0, 0
+
+    def toggle_topmost(self):
+        self.conf["topmost"] = not bool(self.conf.get("topmost", True))
+        self.save_conf()
+        if self.window is not None:
+            try:
+                self.window.on_top = bool(self.conf["topmost"])
+            except Exception:
+                pass
+        return self.state()
+
+    def toggle_resize_lock(self):
+        self.conf["resize_locked"] = not bool(self.conf.get("resize_locked"))
+        self.save_conf()
+        return self.state()
+
     def open_data_dir(self):
-        """在资源管理器里打开数据目录"""
         try:
             os.startfile(DATA_DIR)
         except Exception:
             pass
 
     def reload_ui(self):
-        """重新加载页面（开发时改了前端不用重启）"""
         if self.window is not None:
             try:
                 self.window.evaluate_js("location.reload()")

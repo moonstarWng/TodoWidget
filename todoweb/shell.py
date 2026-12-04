@@ -62,21 +62,30 @@ def run(db_path=None, conf_path=None, debug=False):
     :param debug: 打开 WebView2 调试
     """
     backend = WebBackend(db_path, conf_path)
-    width = max(320, int(backend.conf.get("width") or 380))
-    height = max(380, int(backend.conf.get("height") or 600))
+    geom = backend.conf.get("geom") or ""
+    if geom:
+        width, height, x, y = backend.parse_geom(geom)
+    else:
+        width, height, x, y = 275, 473, None, None
+    width = max(270, int(width or 275))
+    height = max(220, int(height or 473))
+    if backend.conf.get("collapsed"):
+        height = max(24, int(backend.conf.get("folded_height") or 40))
     window = webview.create_window(
         "待办清单",
         INDEX,
         js_api=backend,
         width=width,
         height=height,
-        min_size=(320, 380),
+        x=x,
+        y=y,
+        min_size=(270, 220),
         frameless=True,
         easy_drag=False,
         resizable=True,
         on_top=bool(backend.conf.get("topmost", True)),
         text_select=True,
-        background_color="#0b0d18",
+        background_color="#17181d",
     )
     backend.bind(window)
     start_tray(window)
