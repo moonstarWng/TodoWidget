@@ -9,7 +9,7 @@ from . import screens, updater
 from .app import TodoApp
 from .paths import APP_DIR, CONF_FILE
 from .store import Store, new_item
-from .theme import P
+from .theme import P, THEMES, THEME_NAMES
 from .utils import FakeEvent, TkApp
 
 
@@ -105,6 +105,10 @@ def run_selftest():
                  for item in app.tab_indicator.find_all()]
     check("页签文字在皮肤下走自绘",
           (not app.list_paint_active()) or ("text" not in tab_kinds))
+
+    # 配色列表和配色表要一一对应, 加新配色时别漏登记
+    theme_keys = set(key for key, _label in THEME_NAMES)
+    check("配色列表和配色表一一对应", theme_keys == set(THEMES.keys()))
 
     # 显示器枚举不能漏屏(64 位句柄被截断时双屏只剩主屏)
     import ctypes

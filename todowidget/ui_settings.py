@@ -529,7 +529,7 @@ class SettingsMixin:
             self.make_custom_theme_chip(parent, custom)
             return
         if key in THEMES:
-            self.make_theme_chip(parent, key, THEME_NAMES.get(key, key))
+            self.make_theme_chip(parent, key, dict(THEME_NAMES).get(key, key))
 
     def build_look_panel(self, panel):
         """配色 / 自定义配色 / 强调色 / 质感 / 统计"""

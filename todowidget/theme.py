@@ -137,6 +137,25 @@ THEME_NAMES = (("dark", "深色"), ("light", "浅色"),
                ("catppuccin", "Catppuccin"), ("github", "GitHub 亮"),
                ("monokai", "Monokai"))
 
+# 「撞色」配色: (键, 名字, 底色, 强调色)
+# 一深一浅时深的做底、浅的做强调色; 两个都浅时浅的做底, 另一个做强调色
+CLASH_THEMES = (
+    ("clash_bay", "海湾蓝", "#FFFCB9", "#0092DD"),
+    ("clash_citrus", "柑橘橙", "#FFF3BF", "#FF5E2B"),
+    ("clash_sakura", "樱花粉", "#FEA9C8", "#00A88A"),
+    ("clash_leaf", "新叶绿", "#FCFFE7", "#67B970"),
+    ("clash_cotton", "棉花糖", "#CBFF8F", "#FFB9DB"),
+    ("clash_glacier", "冰川蓝", "#90D7FE", "#EC5268"),
+    ("clash_sky", "碧空蓝", "#D4FFAF", "#05A4F9"),
+    ("clash_sun", "向日葵", "#057E5A", "#FFD535"),
+    ("clash_cornflower", "矢车菊", "#96C4FF", "#CBFF8F"),
+    ("clash_plum", "梅子紫", "#6D2348", "#D5D0C4"),
+    ("clash_mustard", "芥末黄", "#8D2F26", "#E1B839"),
+    ("clash_brick", "砖红", "#D7C7A2", "#A33B3A"),
+)
+THEME_NAMES = THEME_NAMES + tuple(
+    (key, label) for key, label, _bg, _accent in CLASH_THEMES)
+
 LIST_COLORS = ("#5b9cff", "#43c08a", "#e0a458", "#c86bd8",
                "#e06b6b", "#3fb8cc")
 TAB_COLORS = {"pending": None, "done": "#43c08a"}
@@ -258,6 +277,22 @@ def custom_scheme(bg, accent, fg=None):
         group=fg,
         sel=mix_color(accent, bg, 0.55),
     )
+
+
+def install_clash_themes():
+    """把撞色配色注册到 THEMES 里
+
+    底色和强调色交给 custom_scheme 推出一整套颜色; 深色底时选中的
+    底色单独压暗一点, 不然亮强调色混出来的选中条会看不清字。
+    """
+    for key, _label, bg, accent in CLASH_THEMES:
+        scheme = custom_scheme(bg, accent)
+        if brightness(bg) < 140:
+            scheme["sel"] = mix_color(bg, scheme["fg"], 0.22)
+        THEMES[key] = scheme
+
+
+install_clash_themes()
 
 
 def best_text_color(hex_color):
