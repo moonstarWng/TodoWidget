@@ -622,19 +622,32 @@ class SettingsMixin:
         cell.pack_propagate(False)
         return cell
 
-    def theme_swatch(self, cell, bg, accent, chosen):
+    def theme_swatch(self, cell, bg, accent, chosen, bars=None):
         """格子里的色块: 底色 + 中间一小块强调色
 
         强调色那一小块也要绑点击, 不然点正中间没反应。
+        撞色配色还会在右边竖一条顶/底栏的颜色, 一眼能看出两只颜色。
+
+        :param bg: 主体色
+        :param accent: 强调色
+        :param chosen: 是不是当前配色
+        :param bars: 顶/底栏的颜色(撞色配色才有)
         """
         border = P.fg if chosen else P.border
         swatch = tk.Frame(cell, bg=bg, width=38, height=24,
                           highlightthickness=2 if chosen else 1,
                           highlightbackground=border)
         swatch.place(relx=0.5, y=0, anchor="n")
-        dot = tk.Frame(swatch, bg=accent, width=12, height=12)
-        dot.place(x=13, y=6)
-        return swatch, dot
+        band = None
+        if bars:
+            band = tk.Frame(swatch, bg=bars, width=11, height=24)
+            band.place(x=27, y=0)
+            dot = tk.Frame(swatch, bg=accent, width=9, height=9)
+            dot.place(x=7, y=7)
+        else:
+            dot = tk.Frame(swatch, bg=accent, width=12, height=12)
+            dot.place(x=13, y=6)
+        return swatch, dot, band
 
     def theme_name(self, cell, text, chosen, limit=9):
         """格子下面的名字; 太长的名字截一下"""
@@ -650,10 +663,14 @@ class SettingsMixin:
         theme = THEMES[key]
         chosen = (key == self.theme)
         cell = self.theme_cell(parent)
-        swatch, dot = self.theme_swatch(cell, theme["bg"], theme["accent"],
-                                        chosen)
+        bars = theme.get("bars_color") if theme.get("bars_split") else None
+        swatch, dot, band = self.theme_swatch(cell, theme["bg"],
+                                             theme["accent"], chosen, bars)
         name = self.theme_name(cell, label, chosen)
-        for widget in (cell, swatch, dot, name):
+        widgets = [cell, swatch, dot, name]
+        if band is not None:
+            widgets.append(band)
+        for widget in widgets:
             widget.bind("<Button-1>", lambda ev, k=key: self.choose_theme(k))
             widget.bind("<Button-3>",
                         lambda ev, k=key: self.popup_builtin_theme(ev, "solid", k))
@@ -741,9 +758,9 @@ class SettingsMixin:
         base = theme.get("bg") or P.bg
         if theme.get("mode") == "gradient":
             base = theme.get("grad_start") or base
-        swatch, dot = self.theme_swatch(cell, base,
-                                        theme.get("accent") or P.accent,
-                                        chosen)
+        swatch, dot, _band = self.theme_swatch(cell, base,
+                                               theme.get("accent") or P.accent,
+                                               chosen)
         name = self.theme_name(cell, theme.get("name") or "自定义", chosen)
         for widget in (cell, swatch, dot, name):
             widget.bind("<Button-1>", lambda ev, k=key: self.choose_theme(k))

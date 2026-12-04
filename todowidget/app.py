@@ -225,6 +225,7 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self.bars_color2 = "#2b2e38"
         self.bars_grad = False
         self.bars_angle = "vertical"
+        self.bars_text = ""
         self.bg_image = ""
         self._theme_image = ""
         self.settings_win = None
@@ -445,6 +446,7 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self.bars_split = extras["bars_split"]
         self.bars_color = extras["bars_color"]
         self.bars_color2 = extras["bars_color2"]
+        self.bars_text = extras.get("bars_text") or ""
         self.bars_grad = extras["bars_grad"]
         self.bars_angle = extras["bars_angle"]
         self.bg_image = self.bg_image_path()
@@ -2028,7 +2030,8 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
                     "border_mode": "none", "border_width": 2,
                     "border_color": "#3b7cf6", "border_color2": "#8a5cf6",
                     "bars_split": False, "bars_color": "#17181d",
-                    "bars_color2": "#2b2e38", "bars_grad": False,
+                    "bars_color2": "#2b2e38", "bars_text": "",
+                    "bars_grad": False,
                     "bars_angle": "vertical",
                     "header_split": False, "header_color": "#17181d",
                     "footer_split": False, "footer_color": "#17181d"}
@@ -2042,6 +2045,7 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
                 extras = dict(defaults)
                 extras.update(
                     bars_split=True, bars_color=color, bars_color2=color2,
+                    bars_text=builtin.get("bars_text") or "",
                     bars_grad=bool(builtin.get("bars_grad")),
                     bars_angle=builtin.get("bars_angle") or "vertical",
                     header_split=True, header_color=color,
@@ -2077,6 +2081,7 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
             "bars_split": bars_split,
             "bars_color": bars_color,
             "bars_color2": bars_color2,
+            "bars_text": "",
             "bars_grad": bars_grad,
             "bars_angle": bars_angle if bars_angle in ("vertical",
                                                        "horizontal",
@@ -2952,10 +2957,14 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         back = self.bars_color
         if self.bars_grad:
             back = mix_color(self.bars_color, self.bars_color2, 0.5)
-        # 用户自己配的文字色只要看得清就用他的; 实在糊在一起才自动换黑白
-        base = str(P.fg)
-        if contrast_ratio(base, back) < 3.0:
-            base = best_text_color(back)
+        if self.bars_text:
+            # 撞色配色: 栏上的字就用主体的那只颜色
+            base = self.bars_text
+        else:
+            # 用户自己配的文字色只要看得清就用他的; 实在糊在一起才自动换黑白
+            base = str(P.fg)
+            if contrast_ratio(base, back) < 3.0:
+                base = best_text_color(back)
         return {"fg": base,
                 "dim": mix_color(base, back, 0.25),
                 "faint": mix_color(base, back, 0.45)}
@@ -3965,9 +3974,7 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         if shadow is None:
             # 纯色主题没有皮肤窗口垫底, 用同色卡片把被 1 位区域切掉的圆角
             # 补成抗锯齿边; 皮肤主题已经有 alpha 圆角, 不需要卡片
-            card = None
-            if self.render_spec() is None:
-                card = P.bg
+            card = self.shadow_card_color()
             shadow = WindowShadow(self.root, radius=self.corner_radius(),
                                   blur=8, strength=0.5, card=card,
                                   anchor=self.shadow_anchor)
@@ -3976,11 +3983,27 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
             self._main_shadow = shadow
         else:
             shadow.radius = self.corner_radius()
-            card = P.bg if self.render_spec() is None else None
+            card = self.shadow_card_color()
             if card != shadow.card:
                 shadow.card = card
                 shadow._image_size = None
         return shadow
+
+    def shadow_card_color(self):
+        """阴影里垫的那张卡片用什么颜色
+
+        撞色配色的顶/底栏跟主体不是一个色, 卡片就得按行分两段配色,
+        不然窗口最外圈那 1px 会在栏的颜色外面描一圈主体色的"边框"。
+        """
+        if self.render_spec() is not None:
+            return None
+        if not self.bars_split:
+            return P.bg
+        return {"color": P.bg,
+                "top": self.header_bg(),
+                "top_h": 44,
+                "bottom": self.footer_bg(),
+                "bottom_h": 35}
 
     def begin_reveal(self):
         """显示时先只露圆角背景: 把内容摘下来, 过一会儿再贴上去

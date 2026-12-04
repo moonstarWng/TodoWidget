@@ -151,22 +151,43 @@ def shadow_image(width, height, radius, blur, strength, card=None, ring=None,
         return layer
     # 卡片: 超采样几倍再缩回来, 圆角才没有锯齿。
     # 填色往外扩 1px(圆角也 +1): 窗口自己的圆角是 1 位区域切的, 边缘那一排
-    # 像素会顶到弧线外面; 卡片大一圈才盖得住这些台阶
+    # 像素会顶到弧线外面; 卡片大一圈才盖得住这些台阶。
+    # 撞色配色传 dict 进来: 顶/底栏那几行用栏的颜色, 其余用主体色,
+    # 这样窗口最外圈那 1px 不会在栏的颜色外面描一圈别的色。
+    base = card
+    top = bottom = card
+    top_h = bottom_h = 0
+    if isinstance(card, dict):
+        base = card.get("color") or "#000000"
+        top = card.get("top") or base
+        bottom = card.get("bottom") or base
+        top_h = max(0, int(card.get("top_h") or 0))
+        bottom_h = max(0, int(card.get("bottom_h") or 0))
+    top_h = min(top_h, height)
+    bottom_h = min(bottom_h, max(0, height - top_h))
     over = 3
-    big = Image.new("RGBA", (total_w * over, total_h * over),
-                    (0, 0, 0, 0))
-    painter = ImageDraw.Draw(big)
     pad2 = max(1, pad - 1)
     fill_box = [pad2 * over, pad2 * over, (pad + width) * over,
                 (pad + height) * over]
-    painter.rounded_rectangle(
-        fill_box, radius=(max(1, int(radius)) + 1) * over,
-        fill=_rgba(card))
+    radius_px = (max(1, int(radius)) + 1) * over
+    big = Image.new("RGBA", (total_w * over, total_h * over), _rgba(base))
+    shape = Image.new("L", (total_w * over, total_h * over), 0)
+    ImageDraw.Draw(shape).rounded_rectangle(fill_box, radius=radius_px,
+                                            fill=255)
+    painter = ImageDraw.Draw(big)
+    if top_h:
+        painter.rectangle([fill_box[0], fill_box[1], fill_box[2],
+                           fill_box[1] + top_h * over], fill=_rgba(top))
+    if bottom_h:
+        painter.rectangle([fill_box[0], fill_box[3] - bottom_h * over,
+                           fill_box[2], fill_box[3]], fill=_rgba(bottom))
+    big.putalpha(shape)
     if ring:
         box = [pad * over, pad * over, (pad + width) * over - 1,
                (pad + height) * over - 1]
-        painter.rounded_rectangle(box, radius=max(1, int(radius)) * over,
-                                  outline=_rgba(ring), width=over)
+        ImageDraw.Draw(big).rounded_rectangle(
+            box, radius=max(1, int(radius)) * over,
+            outline=_rgba(ring), width=over)
     card_layer = big.resize((total_w, total_h), Image.LANCZOS)
     return Image.alpha_composite(layer, card_layer)
 

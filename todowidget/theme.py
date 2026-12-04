@@ -137,8 +137,9 @@ THEME_NAMES = (("dark", "深色"), ("light", "浅色"),
                ("catppuccin", "Catppuccin"), ("github", "GitHub 亮"),
                ("monokai", "Monokai"))
 
-# 「撞色」配色: (键, 名字, 底色, 强调色)
-# 一深一浅时深的做底、浅的做强调色; 两个都浅时浅的做底, 另一个做强调色
+# 「撞色」配色: (键, 名字, 主体色, 顶/底栏色)
+# 主体用浅一点的色, 顶/底栏用另一只颜色; 强调色取主体色压深,
+# 这样三者是三种颜色, 不会把撞色的两只颜色重复用在勾选框上
 CLASH_THEMES = (
     ("clash_bay", "海湾蓝", "#FFFCB9", "#0092DD"),
     ("clash_citrus", "柑橘橙", "#FFF3BF", "#FF5E2B"),
@@ -147,10 +148,10 @@ CLASH_THEMES = (
     ("clash_cotton", "棉花糖", "#CBFF8F", "#FFB9DB"),
     ("clash_glacier", "冰川蓝", "#90D7FE", "#EC5268"),
     ("clash_sky", "碧空蓝", "#D4FFAF", "#05A4F9"),
-    ("clash_sun", "向日葵", "#057E5A", "#FFD535"),
+    ("clash_sun", "向日葵", "#FFD535", "#057E5A"),
     ("clash_cornflower", "矢车菊", "#96C4FF", "#CBFF8F"),
-    ("clash_plum", "梅子紫", "#6D2348", "#D5D0C4"),
-    ("clash_mustard", "芥末黄", "#8D2F26", "#E1B839"),
+    ("clash_plum", "梅子紫", "#D5D0C4", "#6D2348"),
+    ("clash_mustard", "芥末黄", "#E1B839", "#8D2F26"),
     ("clash_brick", "砖红", "#D7C7A2", "#A33B3A"),
 )
 THEME_NAMES = THEME_NAMES + tuple(
@@ -282,17 +283,24 @@ def custom_scheme(bg, accent, fg=None):
 def install_clash_themes():
     """把撞色配色注册到 THEMES 里
 
-    底色和强调色交给 custom_scheme 推出一整套颜色; 深色底时选中的
-    底色单独压暗一点, 不然亮强调色混出来的选中条会看不清字。
-    顶栏/底栏单独用强调色, 这样两种颜色各占一大块, 才像"撞色"。
+    主体用 A 色做底, 字就用 B 色; 顶/底栏反过来用 B 色做底、A 色做字。
+    强调色取主体色压深, 是第三种颜色, 不会跟撞色的两只颜色重复。
+    深色底时选中的底色单独压暗一点, 不然亮强调色混出来的选中条会看不清字。
     """
-    for key, _label, bg, accent in CLASH_THEMES:
-        scheme = custom_scheme(bg, accent)
-        if brightness(bg) < 140:
-            scheme["sel"] = mix_color(bg, scheme["fg"], 0.22)
+    for key, _label, body, bars in CLASH_THEMES:
+        accent = mix_color(body, "#000000", 0.5)
+        scheme = custom_scheme(body, accent)
+        scheme["fg"] = bars
+        scheme["fg_dim"] = mix_color(bars, body, 0.30)
+        scheme["fg_faint"] = mix_color(bars, body, 0.55)
+        scheme["group"] = bars
+        scheme["done"] = mix_color(bars, body, 0.45)
+        if brightness(body) < 140:
+            scheme["sel"] = mix_color(body, scheme["fg"], 0.22)
         scheme["bars_split"] = True
-        scheme["bars_color"] = accent
-        scheme["bars_color2"] = accent
+        scheme["bars_color"] = bars
+        scheme["bars_color2"] = bars
+        scheme["bars_text"] = body
         scheme["bars_grad"] = False
         THEMES[key] = scheme
 

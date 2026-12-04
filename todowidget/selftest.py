@@ -113,6 +113,15 @@ def run_selftest():
     check("撞色配色的顶/底栏单独上色",
           bool(clash_keys) and all(THEMES[key].get("bars_split")
                                    for key in clash_keys))
+    check("撞色的字色互为对方颜色",
+          all(THEMES[key]["fg"] == THEMES[key]["bars_color"]
+              and THEMES[key].get("bars_text") == THEMES[key]["bg"]
+              for key in clash_keys))
+    check("撞色的强调色不和撞色重复",
+          all(THEMES[key]["accent"].lower()
+              not in (THEMES[key]["bg"].lower(),
+                      THEMES[key]["bars_color"].lower())
+              for key in clash_keys))
 
     # 显示器枚举不能漏屏(64 位句柄被截断时双屏只剩主屏)
     import ctypes
