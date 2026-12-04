@@ -89,4 +89,14 @@ def run(db_path=None, conf_path=None, debug=False):
     )
     backend.bind(window)
     start_tray(window)
-    webview.start(debug=debug)
+
+    def after_start():
+        """按配置把尺寸/位置补准（pywebview 建窗时会扣掉一圈边框）"""
+        try:
+            window.resize(width, height)
+            if x is not None and y is not None:
+                window.move(x, y)
+        except Exception as exc:
+            print("window geometry fix failed:", exc)
+
+    webview.start(func=after_start, debug=debug)
