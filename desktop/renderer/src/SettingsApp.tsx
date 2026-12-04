@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke, loadState } from "./api";
 import { applyPalette } from "./palette";
 import ThemeEditor from "./ThemeEditor";
-import type { State } from "./types";
+import type { State, UpdateStatus } from "./types";
 import "./settings.css";
 
 const TABS = [
@@ -169,6 +169,23 @@ function WindowPanel(props: { state: State; run: RunFn }) {
   const topmost = Boolean(state.conf.topmost);
   const locked = Boolean(state.conf.resize_locked);
   const foldedHeight = String(state.conf.folded_height || 40);
+  const [autostart, setAutostart] = useState(false);
+  const [packaged, setPackaged] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    window.todoApi?.getAppInfo().then((info) => {
+      if (!alive) return;
+      setPackaged(info.packaged);
+      if (info.packaged) {
+        window.todoApi?.getAutostart().then((value) => {
+          if (alive) setAutostart(Boolean(value));
+        });
+      }
+    }).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
   return (
     <>
       <h3>总在最前</h3>
@@ -203,6 +220,22 @@ function WindowPanel(props: { state: State; run: RunFn }) {
         value={foldedHeight}
         onPick={(value) => run("set_conf", { folded_height: Number(value) })}
       />
+      <h3>开机自启</h3>
+      <Chips
+        options={[
+          { label: "开", value: "1" },
+          { label: "关", value: "0" },
+        ]}
+        value={autostart ? "1" : "0"}
+        onPick={async (value) => {
+          const next = value === "1";
+          const actual = await window.todoApi?.setAutostart(next);
+          setAutostart(Boolean(actual));
+        }}
+      />
+      {!packaged ? (
+        <p className="note">开发版不写系统启动项，打包后生效。</p>
+      ) : null}
       <h3>数据</h3>
       <button className="ghost" onClick={() => invoke("open_data_dir")}>
         打开数据目录
@@ -213,6 +246,32 @@ function WindowPanel(props: { state: State; run: RunFn }) {
 
 function AboutPanel(props: { state: State }) {
   const { state } = props;
+  const [update, setUpdate] = useState<UpdateStatus>({ status: "idle" });
+
+  useEffect(() => {
+    window.todoApi?.onUpdateStatus((status) => setUpdate(status));
+  }, []);
+
+  async function check() {
+    setUpdate({ status: "checking" });
+    const result = await window.todoApi?.checkUpdate();
+    if (result) setUpdate(result);
+  }
+
+  async function download() {
+    const result = await window.todoApi?.downloadUpdate();
+    if (result) setUpdate(result);
+  }
+
+  let message = "";
+  if (update.status === "checking") message = "正在检查更新…";
+  else if (update.status === "dev") message = "开发版不检查更新，打包后生效。";
+  else if (update.status === "latest") message = `已经是最新版本${update.version ? " v" + update.version : ""}`;
+  else if (update.status === "available") message = `发现新版本${update.version ? " v" + update.version : ""}`;
+  else if (update.status === "downloading") message = `正在下载 ${update.percent || 0}%`;
+  else if (update.status === "downloaded") message = `新版本已下载${update.version ? " v" + update.version : ""}，重启安装`;
+  else if (update.status === "error") message = `检查失败：${update.message || ""}`;
+
   return (
     <>
       <h3>关于</h3>
@@ -227,7 +286,20 @@ function AboutPanel(props: { state: State }) {
         </button>
       </div>
       <h3>更新</h3>
-      <p className="note">检查更新会在打包阶段接入 electron-updater。</p>
+      <div className="update-row">
+        <button className="ghost" onClick={check}>检查更新</button>
+        {update.status === "available" || update.status === "downloading" ? (
+          <button className="ghost" onClick={download} disabled={update.status === "downloading"}>
+            下载
+          </button>
+        ) : null}
+        {update.status === "downloaded" ? (
+          <button className="ghost" onClick={() => window.todoApi?.installUpdate()}>
+            重启安装
+          </button>
+        ) : null}
+      </div>
+      {message ? <p className="note">{message}</p> : null}
     </>
   );
 }

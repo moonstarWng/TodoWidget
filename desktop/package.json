@@ -1,6 +1,6 @@
 {
   "name": "todo-desktop",
-  "version": "0.1.0",
+  "version": "2026.12.4",
   "private": true,
   "description": "待办清单 · Electron 桌面端",
   "main": "main.js",
@@ -9,9 +9,12 @@
     "typecheck": "tsc -p renderer/tsconfig.json --noEmit",
     "build:renderer": "vite build",
     "build": "npm run typecheck && npm run build:renderer",
+    "build:backend": "py -3 -m PyInstaller --noconfirm --onefile --console --name todo-backend --distpath backend-dist --workpath build-backend --specpath build-backend ../todo_backend.py",
+    "dist": "npm run build && npx electron-builder --win portable --x64",
     "start": "electron ."
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -26,5 +29,47 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "com.moonstar.todowidget",
+    "productName": "待办清单",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "dist-renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "backend-dist/todo-backend.exe",
+        "to": "backend/todo-backend.exe"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "portable": {
+      "artifactName": "待办清单-${version}.exe"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "moonstarWng",
+        "repo": "TodoWidget"
+      }
+    ]
   }
 }

@@ -18,5 +18,12 @@ contextBridge.exposeInMainWorld("todoApi", {
   closeWindow: () => ipcRenderer.invoke("window:close"),
   onStateChanged: (callback) => ipcRenderer.on("state-changed", (_event, state) => callback(state)),
   openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
+  getAppInfo: () => ipcRenderer.invoke("app:info"),
+  getAutostart: () => ipcRenderer.invoke("app:autostart-get"),
+  setAutostart: (value) => ipcRenderer.invoke("app:autostart-set", value),
+  checkUpdate: () => ipcRenderer.invoke("update:check"),
+  downloadUpdate: () => ipcRenderer.invoke("update:download"),
+  installUpdate: () => ipcRenderer.invoke("update:install"),
+  onUpdateStatus: (callback) => ipcRenderer.on("update-status", (_event, status) => callback(status)),
   getPlatform: () => process.platform,
 });

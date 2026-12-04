@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, shell,
   protocol, net, dialog } = require("electron");
+const { autoUpdater } = require("electron-updater");
 const { spawn } = require("child_process");
 const { pathToFileURL } = require("url");
 const fs = require("fs");
@@ -11,6 +12,31 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
   },
 ]);
+
+autoUpdater.autoDownload = false;
+autoUpdater.autoInstallOnAppQuit = true;
+
+function broadcastUpdate(status) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send("update-status", status);
+  }
+}
+
+autoUpdater.on("update-available", (info) => {
+  broadcastUpdate({ status: "available", version: info.version });
+});
+autoUpdater.on("update-not-available", (info) => {
+  broadcastUpdate({ status: "latest", version: info.version });
+});
+autoUpdater.on("update-downloaded", (info) => {
+  broadcastUpdate({ status: "downloaded", version: info.version });
+});
+autoUpdater.on("download-progress", (progress) => {
+  broadcastUpdate({ status: "downloading", percent: Math.round(progress.percent) });
+});
+autoUpdater.on("error", (err) => {
+  broadcastUpdate({ status: "error", message: err.message });
+});
 
 const REPO_ROOT = path.join(__dirname, "..");
 const SHADOW_MARGIN = 16;
@@ -153,9 +179,12 @@ class RpcClient {
 
 function backendSpec() {
   if (app.isPackaged) {
+    const args = [];
+    if (process.env.TODO_DB) args.push("--db", process.env.TODO_DB);
+    if (process.env.TODO_CONF) args.push("--conf", process.env.TODO_CONF);
     return {
       command: path.join(process.resourcesPath, "backend", "todo-backend.exe"),
-      args: [],
+      args,
       cwd: process.resourcesPath,
     };
   }
@@ -760,6 +789,60 @@ ipcMain.handle("app:open-external", (_event, url) => {
   const text = String(url || "");
   if (!/^https?:\/\//i.test(text)) return;
   shell.openExternal(text).catch((err) => log("open external failed:", err.message));
+});
+
+ipcMain.handle("app:info", () => ({
+  packaged: app.isPackaged,
+  version: app.getVersion(),
+}));
+
+ipcMain.handle("app:autostart-get", () => {
+  if (!app.isPackaged) return false;
+  try {
+    return Boolean(app.getLoginItemSettings().openAtLogin);
+  } catch (err) {
+    log("autostart read failed:", err.message);
+    return false;
+  }
+});
+
+ipcMain.handle("app:autostart-set", (_event, value) => {
+  if (!app.isPackaged) return false;
+  try {
+    app.setLoginItemSettings({ openAtLogin: Boolean(value) });
+    return Boolean(app.getLoginItemSettings().openAtLogin);
+  } catch (err) {
+    log("autostart write failed:", err.message);
+    return false;
+  }
+});
+
+ipcMain.handle("update:check", async () => {
+  if (!app.isPackaged) return { status: "dev" };
+  try {
+    await autoUpdater.checkForUpdates();
+    return { status: "checking" };
+  } catch (err) {
+    log("update check failed:", err.message);
+    broadcastUpdate({ status: "error", message: err.message });
+    return { status: "error", message: err.message };
+  }
+});
+
+ipcMain.handle("update:download", async () => {
+  if (!app.isPackaged) return { status: "dev" };
+  try {
+    await autoUpdater.downloadUpdate();
+    return { status: "downloading" };
+  } catch (err) {
+    log("update download failed:", err.message);
+    broadcastUpdate({ status: "error", message: err.message });
+    return { status: "error", message: err.message };
+  }
+});
+
+ipcMain.handle("update:install", () => {
+  if (app.isPackaged) autoUpdater.quitAndInstall();
 });
 
 const gotLock = app.requestSingleInstanceLock();

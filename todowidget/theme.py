@@ -5,8 +5,6 @@
 各模块共享同一个对象, 不会出现"改完主题某些地方还是旧色"的问题。
 """
 
-import tkinter.font as tkfont
-
 
 class Palette:
     """当前生效的一套颜色"""
@@ -202,6 +200,7 @@ def pick_font(root, size, weight="normal", overstrike=False, family=""):
     :param overstrike: 要不要删除线
     :param family: 指定字族; 传空就按内置顺序挑一个中文的
     """
+    import tkinter.font as tkfont
     available = set(tkfont.families(root))
     if family and family in available:
         chosen = family

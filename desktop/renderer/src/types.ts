@@ -33,6 +33,13 @@ export type Skin = {
   scrim?: string;
 };
 
+export type UpdateStatus = {
+  status: string;
+  version?: string;
+  message?: string;
+  percent?: number;
+};
+
 export type State = {
   lists: ListInfo[];
   current: string;
@@ -85,6 +92,13 @@ declare global {
       closeWindow: () => Promise<void>;
       onStateChanged: (callback: (state: State) => void) => void;
       openExternal: (url: string) => Promise<void>;
+      getAppInfo: () => Promise<{ packaged: boolean; version: string }>;
+      getAutostart: () => Promise<boolean>;
+      setAutostart: (value: boolean) => Promise<boolean>;
+      checkUpdate: () => Promise<UpdateStatus>;
+      downloadUpdate: () => Promise<UpdateStatus>;
+      installUpdate: () => Promise<void>;
+      onUpdateStatus: (callback: (status: UpdateStatus) => void) => void;
       getPlatform: () => string;
     };
   }

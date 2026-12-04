@@ -1,4 +1,7 @@
 node_modules/
 dist-renderer/
 out/
+release/
+backend-dist/
+build-backend/
 *.log
