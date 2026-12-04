@@ -1,7 +1,16 @@
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, shell,
+  protocol, net, dialog } = require("electron");
 const { spawn } = require("child_process");
+const { pathToFileURL } = require("url");
 const fs = require("fs");
 const path = require("path");
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "todo-asset",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+  },
+]);
 
 const REPO_ROOT = path.join(__dirname, "..");
 const SHADOW_MARGIN = 16;
@@ -14,6 +23,9 @@ let mainWindow = null;
 let settingsWindow = null;
 let tray = null;
 let rpc = null;
+let dataDir = "";
+const noteWindows = new Map();
+const noteTimers = new Map();
 let quitting = false;
 let folded = false;
 let saveTimer = null;
@@ -302,6 +314,11 @@ function createWindow(state) {
 
   mainWindow.on("move", scheduleSaveGeometry);
   mainWindow.on("resize", scheduleSaveGeometry);
+  mainWindow.on("focus", () => {
+    for (const win of noteWindows.values()) {
+      if (!win.isDestroyed()) win.webContents.send("note:main-focus");
+    }
+  });
   mainWindow.on("close", (event) => {
     if (!quitting) {
       event.preventDefault();
@@ -401,6 +418,110 @@ function broadcastState(sender, result) {
   }
 }
 
+function parseNoteSize(value) {
+  const match = /^(\d+)x(\d+)$/.exec(String(value || ""));
+  if (!match) return { width: 400, height: 320 };
+  return {
+    width: Math.max(280, Number(match[1])),
+    height: Math.max(180, Number(match[2])),
+  };
+}
+
+function parseNotePos(value) {
+  const match = /^(-?\d+),(-?\d+)$/.exec(String(value || ""));
+  if (!match) return null;
+  return { x: Number(match[1]), y: Number(match[2]) };
+}
+
+function scheduleNoteGeometry(itemId, win) {
+  clearTimeout(noteTimers.get(itemId));
+  noteTimers.set(itemId, setTimeout(() => {
+    if (!win || win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    const pos = `${bounds.x + SHADOW_MARGIN},${bounds.y + SHADOW_MARGIN}`;
+    const size = `${Math.max(1, bounds.width - SHADOW_MARGIN * 2)}x${Math.max(1, bounds.height - SHADOW_MARGIN * 2)}`;
+    rpc.call("set_note_meta", [itemId, { pos, size }])
+      .catch((err) => log("save note geom failed:", err.message));
+  }, 500));
+}
+
+async function openNoteWindow(itemId) {
+  const existing = noteWindows.get(itemId);
+  if (existing && !existing.isDestroyed()) {
+    existing.show();
+    existing.focus();
+    return;
+  }
+  let note = null;
+  try {
+    note = await rpc.call("get_note", [itemId]);
+  } catch (err) {
+    log("get note failed:", err.message);
+    return;
+  }
+  if (!note) return;
+  const size = parseNoteSize(note.size);
+  const mainBounds = mainWindow ? mainWindow.getBounds() : null;
+  const pos = parseNotePos(note.pos) || {
+    x: mainBounds ? mainBounds.x + 40 : 220,
+    y: mainBounds ? mainBounds.y + 80 : 200,
+  };
+  const width = size.width + SHADOW_MARGIN * 2;
+  const height = size.height + SHADOW_MARGIN * 2;
+  const win = new BrowserWindow({
+    x: pos.x - SHADOW_MARGIN,
+    y: pos.y - SHADOW_MARGIN,
+    width,
+    height,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: false,
+    alwaysOnTop: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.setMenu(null);
+  noteWindows.set(itemId, win);
+  win.on("move", () => scheduleNoteGeometry(itemId, win));
+  win.on("resize", () => scheduleNoteGeometry(itemId, win));
+  win.on("closed", () => {
+    noteWindows.delete(itemId);
+    clearTimeout(noteTimers.get(itemId));
+    noteTimers.delete(itemId);
+  });
+  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const suffix = process.env.TODO_NOTE_PREVIEW === "1" ? "?preview=1" : "";
+  if (devUrl) {
+    win.loadURL(devUrl + "#note/" + encodeURIComponent(itemId) + suffix)
+      .catch((err) => log("load note failed:", err.message));
+  } else {
+    win.loadFile(index, { hash: "note/" + encodeURIComponent(itemId) + suffix })
+      .catch((err) => log("load note failed:", err.message));
+  }
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) win.show();
+  });
+}
+
+function closeNoteWindows() {
+  for (const win of [...noteWindows.values()]) {
+    if (!win.isDestroyed()) win.close();
+  }
+  noteWindows.clear();
+}
+
 async function start() {
   rpc = new RpcClient(backendSpec());
   rpc.start();
@@ -418,21 +539,55 @@ async function start() {
     app.quit();
     return;
   }
+  try {
+    dataDir = await rpc.call("data_dir", []);
+  } catch (err) {
+    log("data dir failed:", err.message);
+  }
+  protocol.handle("todo-asset", async (request) => {
+    try {
+      const url = new URL(request.url);
+      const rel = decodeURIComponent(url.pathname || "").replace(/^\/+/, "");
+      const root = path.resolve(dataDir || ".");
+      const full = path.resolve(root, rel);
+      if (!dataDir || !(full === root || full.startsWith(root + path.sep))) {
+        return new Response("forbidden", { status: 403 });
+      }
+      const buffer = await fs.promises.readFile(full);
+      const ext = path.extname(full).toLowerCase();
+      const mime = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".bmp": "image/bmp",
+      }[ext] || "application/octet-stream";
+      return new Response(buffer, { headers: { "content-type": mime } });
+    } catch (err) {
+      return new Response("not found", { status: 404 });
+    }
+  });
   log("backend ready, lists:", state.lists.length, "version:", state.version);
   createWindow(state);
   createTray();
   if (process.env.TODO_OPEN_SETTINGS === "1") {
     setTimeout(openSettingsWindow, 800);
   }
+  if (process.env.TODO_OPEN_NOTE) {
+    setTimeout(() => openNoteWindow(process.env.TODO_OPEN_NOTE), 800);
+  }
 }
 
-const READ_ONLY = new Set(["bootstrap", "state", "ping", "get_note"]);
+const NO_BROADCAST = new Set([
+  "bootstrap", "state", "ping", "get_note", "set_note", "set_note_meta",
+]);
 
 ipcMain.handle("rpc", async (event, method, ...args) => {
   try {
     const result = await rpc.call(method, args,
       method === "bootstrap" ? 60000 : 30000);
-    if (!READ_ONLY.has(method)) broadcastState(event.sender, result);
+    if (!NO_BROADCAST.has(method)) broadcastState(event.sender, result);
     return result;
   } catch (err) {
     log("rpc failed:", method, err.message);
@@ -448,8 +603,9 @@ ipcMain.handle("window:resize", (event, width, height) => {
   const win = windowOf(event);
   if (!win) return;
   const isSettings = win === settingsWindow;
-  const minWidth = (isSettings ? 400 : MIN_CONTENT_W) + SHADOW_MARGIN * 2;
-  const minHeight = (isSettings ? 300 : MIN_CONTENT_H) + SHADOW_MARGIN * 2;
+  const isNote = [...noteWindows.values()].includes(win);
+  const minWidth = (isSettings ? 400 : isNote ? 280 : MIN_CONTENT_W) + SHADOW_MARGIN * 2;
+  const minHeight = (isSettings ? 300 : isNote ? 180 : MIN_CONTENT_H) + SHADOW_MARGIN * 2;
   win.setBounds({
     width: Math.max(minWidth, Math.round(width)),
     height: Math.max(minHeight, Math.round(height)),
@@ -464,8 +620,29 @@ ipcMain.handle("window:minimize", (event) => {
 ipcMain.handle("window:hide", (event) => {
   const win = windowOf(event);
   if (!win) return;
+  if (win === mainWindow) closeNoteWindows();
   win.hide();
   if (win === mainWindow && settingsWindow) settingsWindow.hide();
+});
+
+ipcMain.handle("window:open-note", (_event, itemId) => {
+  openNoteWindow(String(itemId));
+});
+
+ipcMain.handle("note:pick-image", async (event) => {
+  const win = windowOf(event);
+  const result = await dialog.showOpenDialog(win || mainWindow, {
+    title: "选择图片",
+    properties: ["openFile"],
+    filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp"] }],
+  });
+  if (result.canceled || !result.filePaths.length) return "";
+  try {
+    return await rpc.call("add_note_image", [result.filePaths[0]]);
+  } catch (err) {
+    log("add note image failed:", err.message);
+    return "";
+  }
 });
 
 ipcMain.handle("window:close", (event) => {

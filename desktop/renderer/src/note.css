@@ -1,0 +1,155 @@
+.note-frame {
+  position: fixed;
+  inset: 16px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid #c9b481;
+  background: #f7ebc9;
+  color: #33302a;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .42), 0 4px 12px rgba(0, 0, 0, .25);
+  overflow: hidden;
+}
+
+.note-head {
+  flex: none;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px 0 12px;
+  background: #ecdcae;
+  border-bottom: 1px solid #c9b481;
+}
+.note-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.note-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #857a5f;
+}
+.note-btn:hover { background: rgba(0, 0, 0, .07); color: #33302a; }
+.note-btn.on { color: #a8863f; }
+.note-btn.close:hover { background: rgba(180, 60, 60, .16); color: #8a2e2e; }
+
+.note-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.note-text {
+  width: 100%;
+  height: 100%;
+  padding: 10px 14px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: #33302a;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.75;
+  user-select: text;
+}
+.note-text::placeholder { color: #b3a582; }
+
+.note-preview {
+  width: 100%;
+  overflow-y: auto;
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: #33302a;
+  user-select: text;
+}
+.note-preview::-webkit-scrollbar, .note-text::-webkit-scrollbar { width: 6px; }
+.note-preview::-webkit-scrollbar-thumb, .note-text::-webkit-scrollbar-thumb {
+  background: #d3c197;
+  border-radius: 999px;
+}
+.note-preview h1 { font-size: 17px; margin: 6px 0; }
+.note-preview h2 { font-size: 15px; margin: 6px 0; }
+.note-preview h3 { font-size: 14px; margin: 6px 0; }
+.note-preview p { margin: 0 0 6px; }
+.note-preview ul { margin: 0 0 6px 20px; }
+.note-preview li { margin: 1px 0; }
+.note-preview blockquote {
+  margin: 4px 0;
+  padding-left: 9px;
+  border-left: 3px solid #c9b481;
+  color: #857a5f;
+}
+.note-preview pre {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #ead9a9;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+.note-preview code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #ead9a9;
+  color: #7a5c1f;
+  font-family: Consolas, "Courier New", monospace;
+}
+.note-preview a { color: #1a56a8; text-decoration: underline; }
+.note-img {
+  display: block;
+  max-width: 100%;
+  margin: 5px 0;
+  border-radius: 6px;
+}
+.note-empty { color: #a2957a; }
+
+.note-foot {
+  flex: none;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  border-top: 1px solid rgba(201, 180, 129, .7);
+  font-size: 10px;
+  color: #857a5f;
+}
+.note-status { margin-left: auto; margin-right: 16px; }
+.note-grip {
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+  flex: none;
+  background:
+    linear-gradient(135deg, transparent 45%, #857a5f 45%, #857a5f 52%, transparent 52%),
+    linear-gradient(135deg, transparent 66%, #857a5f 66%, #857a5f 73%, transparent 73%);
+}
+
+.note-error {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 30px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: #f3d2c8;
+  color: #8a2e2e;
+  font-size: 10px;
+}
+.note-loading {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: #857a5f;
+}

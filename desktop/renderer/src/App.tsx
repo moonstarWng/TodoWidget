@@ -134,6 +134,7 @@ type RowProps = {
   onCancelEdit: () => void;
   onSelect: (id: string) => void;
   onContext: (event: ReactMouseEvent, id: string) => void;
+  onOpenNote: (id: string) => void;
 };
 
 function Row(props: RowProps) {
@@ -193,7 +194,7 @@ function Row(props: RowProps) {
           className="text"
           onDoubleClick={(event) => {
             event.stopPropagation();
-            props.onStartEdit(item.id);
+            props.onOpenNote(item.id);
           }}
         >
           {item.text}
@@ -591,6 +592,7 @@ export default function App() {
     onCancelEdit: () => setEditing(null),
     onSelect: setSelected,
     onContext: openRowMenu,
+    onOpenNote: (id: string) => window.todoApi?.openNote(id),
   };
 
   const pending = orderedRoots(

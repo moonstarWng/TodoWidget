@@ -57,6 +57,9 @@ declare global {
       setFolded: (value: boolean) => Promise<void>;
       onFolded: (callback: (value: boolean) => void) => void;
       openSettings: () => Promise<void>;
+      openNote: (itemId: string) => Promise<void>;
+      pickNoteImage: () => Promise<string>;
+      onMainFocus: (callback: () => void) => void;
       closeWindow: () => Promise<void>;
       onStateChanged: (callback: (state: State) => void) => void;
       openExternal: (url: string) => Promise<void>;

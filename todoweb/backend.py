@@ -628,7 +628,8 @@ class WebBackend:
         item = self.store.find_item(item_id)
         if item is None:
             return None
-        return {"id": item_id, "text": item.get("note") or "",
+        return {"id": item_id, "title": item.get("text") or "",
+                "text": item.get("note") or "",
                 "pinned": bool(item.get("note_pinned")),
                 "pos": item.get("note_pos") or "",
                 "size": item.get("note_size") or ""}
@@ -644,6 +645,51 @@ class WebBackend:
             item["note"] = text or ""
             self.store.save()
         return self.state()
+
+    def set_note_meta(self, item_id, patch):
+        """保存便签的钉住/位置/大小
+
+        :param item_id: 任务 id
+        :param patch: {pinned, pos, size} 里的一项或多项
+        """
+        item = self.store.find_item(item_id)
+        if item is None or not isinstance(patch, dict):
+            return self.state()
+        if "pinned" in patch:
+            item["note_pinned"] = bool(patch.get("pinned"))
+        if "pos" in patch:
+            item["note_pos"] = str(patch.get("pos") or "")
+        if "size" in patch:
+            item["note_size"] = str(patch.get("size") or "")
+        self.store.save()
+        return self.state()
+
+    def add_note_image(self, source):
+        """把一张图片复制到 note_images，返回便签里用的相对路径
+
+        :param source: 图片文件路径
+        """
+        import shutil
+        import uuid
+        text = str(source or "")
+        ext = os.path.splitext(text)[1].lower()
+        if not text or ext not in (".png", ".jpg", ".jpeg", ".gif", ".webp",
+                                   ".bmp"):
+            return ""
+        if not os.path.exists(text):
+            return ""
+        folder = os.path.join(DATA_DIR, "note_images")
+        try:
+            os.makedirs(folder, exist_ok=True)
+            name = uuid.uuid4().hex[:10] + ext
+            shutil.copy2(text, os.path.join(folder, name))
+            return "note_images/" + name
+        except Exception:
+            return ""
+
+    def data_dir(self):
+        """数据目录（主进程注册图片协议用）"""
+        return DATA_DIR
 
     # ---------------- 窗口 ----------------
     def minimize(self):
