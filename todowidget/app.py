@@ -229,6 +229,7 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self.bg_image = ""
         self._theme_image = ""
         self.settings_win = None
+        self._settings_pulse_job = None
         self.settings_tab = "look"
         self.notes = {}
         self.note_by_widget = {}
@@ -818,6 +819,11 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         r.bind("<Unmap>", lambda e: self.sync_skin_later(), add="+")
         r.bind("<FocusOut>", self.on_focus_out)
         r.bind("<Button-1>", self.on_any_click, add="+")
+        # 设置窗口开着时点主界面: 抓取通常已经把点击挡住了, 这里再兜一层,
+        # 让设置窗口闪一下(只绑一次, 界面重建不会重复挂)
+        if not getattr(self, "_main_click_bound", False):
+            r.bind("<Button-1>", self.on_main_click, add="+")
+            self._main_click_bound = True
         r.bind("<Configure>", self.on_win_configure, add="+")
         r.bind("<Control-q>", lambda e: self.quit())
         self.set_window_icon()

@@ -48,6 +48,8 @@ class SettingsMixin:
             try:
                 self.settings_win.deiconify()
                 self.settings_win.lift()
+                self.settings_win.grab_set()
+                self.settings_win.focus_force()
                 return
             except Exception:
                 self.settings_win = None
@@ -150,12 +152,16 @@ class SettingsMixin:
             win.grab_set()
         except Exception:
             pass
+        # 点到设置外面(主界面)时, 抓取会把事件送到设置窗口来;
+        # 这里接住并抖一下设置窗口, 让用户知道要点的是设置
+        win.bind("<Button-1>", self.on_settings_click, add="+")
 
     def build_settings_head(self, body):
         """窗口顶栏: 标题 + 关闭按钮, 按住可以挪窗口"""
         head = tk.Frame(body, bg=P.head, height=46)
         head.pack(fill="x")
         head.pack_propagate(False)
+        self._settings_head = head
         tk.Label(head, text="设置", bg=P.head, fg=P.fg,
                  font=self.f_title).pack(side="left", padx=16)
         close = tk.Label(head, text="\u2715", bg=P.head, fg=P.fg_dim,
@@ -223,6 +229,13 @@ class SettingsMixin:
         self.close_theme_editor()
         win = self.settings_win
         self.settings_win = None
+        job = getattr(self, "_settings_pulse_job", None)
+        self._settings_pulse_job = None
+        if job is not None and win is not None:
+            try:
+                win.after_cancel(job)
+            except Exception:
+                pass
         self._settings_chips = {}
         shadow = getattr(self, "_settings_shadow", None)
         self._settings_shadow = None
@@ -237,6 +250,95 @@ class SettingsMixin:
                 win.destroy()
             except Exception:
                 pass
+
+    def on_settings_click(self, event):
+        """点到设置窗口外面: 主界面不响应, 让设置窗口抖一下提示一下
+
+        :param event: 鼠标点击事件(坐标用屏幕坐标判断点在不在设置窗口里)
+        """
+        win = self.settings_win
+        if win is None:
+            return
+        try:
+            left = win.winfo_rootx()
+            top = win.winfo_rooty()
+            right = left + win.winfo_width()
+            bottom = top + win.winfo_height()
+            inside = left <= event.x_root < right and top <= event.y_root < bottom
+        except Exception:
+            inside = True
+        if not inside:
+            self.pulse_settings()
+
+    def on_main_click(self, event):
+        """设置开着时点到主界面: 主界面不操作, 设置窗口闪一下
+
+        :param event: 主窗口上的点击事件
+        """
+        if self.settings_win is not None:
+            self.pulse_settings()
+
+    def pulse_settings(self):
+        """设置窗口抖两下、边框亮一下, 提示"先把设置处理完" """
+        win = self.settings_win
+        if win is None:
+            return
+        if getattr(self, "_settings_pulse_job", None) is not None:
+            return
+        try:
+            win.deiconify()
+            win.lift()
+            win.focus_force()
+        except Exception:
+            pass
+        try:
+            start_x, start_y = win.winfo_x(), win.winfo_y()
+        except Exception:
+            return
+        try:
+            win.configure(bg=P.accent)
+        except Exception:
+            pass
+        self.tint_settings_head(P.accent)
+        steps = [6, -6, 4, -4, 0]
+
+        def step():
+            if self.settings_win is not win:
+                self._settings_pulse_job = None
+                return
+            if not steps:
+                try:
+                    win.geometry("+{}+{}".format(start_x, start_y))
+                    win.configure(bg=P.bg)
+                except Exception:
+                    pass
+                self.tint_settings_head(P.head)
+                self._settings_pulse_job = None
+                return
+            dx = steps.pop(0)
+            try:
+                win.geometry("+{}+{}".format(start_x + dx, start_y))
+            except Exception:
+                self._settings_pulse_job = None
+                return
+            self._settings_pulse_job = win.after(24, step)
+
+        self._settings_pulse_job = win.after(0, step)
+
+    def tint_settings_head(self, color):
+        """把设置窗口的标题栏临时换个底色(点主界面时闪一下)
+
+        :param color: 要换成的颜色
+        """
+        head = getattr(self, "_settings_head", None)
+        if head is None:
+            return
+        try:
+            head.configure(bg=color)
+            for child in head.winfo_children():
+                child.configure(bg=color)
+        except Exception:
+            pass
 
     def settings_state(self):
         """记下设置窗口的位置和滚动位置, 重建界面后原样恢复"""
