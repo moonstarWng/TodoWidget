@@ -284,23 +284,58 @@ def install_clash_themes():
 
     底色和强调色交给 custom_scheme 推出一整套颜色; 深色底时选中的
     底色单独压暗一点, 不然亮强调色混出来的选中条会看不清字。
+    顶栏/底栏单独用强调色, 这样两种颜色各占一大块, 才像"撞色"。
     """
     for key, _label, bg, accent in CLASH_THEMES:
         scheme = custom_scheme(bg, accent)
         if brightness(bg) < 140:
             scheme["sel"] = mix_color(bg, scheme["fg"], 0.22)
+        scheme["bars_split"] = True
+        scheme["bars_color"] = accent
+        scheme["bars_color2"] = accent
+        scheme["bars_grad"] = False
         THEMES[key] = scheme
 
 
 install_clash_themes()
 
 
+def relative_luminance(color):
+    """WCAG 相对亮度(算对比度用)
+
+    :param color: 颜色, 如 '#1c1d22'
+    """
+    parts = []
+    for value in hex_to_rgb(color):
+        channel = value / 255.0
+        if channel <= 0.03928:
+            parts.append(channel / 12.92)
+        else:
+            parts.append(((channel + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+
+def contrast_ratio(color_a, color_b):
+    """两个颜色的对比度(1~21, 越大越清楚)
+
+    :param color_a: 颜色一
+    :param color_b: 颜色二
+    """
+    lum_a = relative_luminance(color_a)
+    lum_b = relative_luminance(color_b)
+    high = max(lum_a, lum_b)
+    low = min(lum_a, lum_b)
+    return (high + 0.05) / (low + 0.05)
+
+
 def best_text_color(hex_color):
-    """深色底配白字, 浅色底配黑字"""
-    red, green, blue = hex_to_rgb(hex_color)
-    brightness = (red * 299 + green * 587 + blue * 114) / 1000
-    if brightness > 150:
-        return "#1c1d22"
+    """深色底配白字, 浅色底配黑字(按对比度挑, 不只靠亮度)
+
+    :param hex_color: 底色
+    """
+    ink = "#1c1d22"
+    if contrast_ratio(hex_color, ink) >= contrast_ratio(hex_color, "#ffffff"):
+        return ink
     return "#ffffff"
 
 

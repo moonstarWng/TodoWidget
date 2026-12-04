@@ -5,6 +5,7 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
+import shutil
 import threading
 import time
 
@@ -22,8 +23,8 @@ from . import theme as T
 from .anim import Tween, ease_in_out_cubic, mix_hex
 from .listpaint import ListPaintMixin
 from . import autostart, fonts, screens
-from .theme import (P, GRADIENTS, apply_palette, best_text_color,
-                    brightness, custom_scheme, hex_to_rgb, mix_color,
+from .theme import (P, GRADIENTS, THEMES, apply_palette, best_text_color,
+                    contrast_ratio, custom_scheme, hex_to_rgb, mix_color,
                     pick_font, set_theme)
 from .utils import HAS_TRAY, keep_off_taskbar, make_icon, place_window
 
@@ -251,11 +252,14 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
     # ---------------- 配置 ----------------
 
     def load_conf(self):
-        try:
-            with open(CONF_FILE, encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {}
+        """读配置: 主文件坏了就退回上一次的备份"""
+        for path in (CONF_FILE, CONF_FILE + ".bak"):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                continue
+        return {}
 
     def save_conf(self):
         self.conf.update(topmost=self.topmost, alpha=self.alpha,
@@ -265,11 +269,24 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
                          resize_locked=bool(self.resize_locked),
                          show_stat=bool(self.show_stat),
                          themes=self.custom_themes)
+        # 先写临时文件再替换, 顺便把上一版留成 .bak:
+        # 写一半崩溃/被外部进程覆盖时, 收藏、自定义配色还能从备份捞回来
+        tmp = CONF_FILE + ".tmp"
         try:
-            with open(CONF_FILE, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.conf, f, ensure_ascii=False, indent=1)
+            if os.path.exists(CONF_FILE):
+                try:
+                    shutil.copy2(CONF_FILE, CONF_FILE + ".bak")
+                except OSError:
+                    pass
+            os.replace(tmp, CONF_FILE)
         except Exception:
-            pass
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
 
     def save_geom(self):
         """记下窗口大小和位置(同时按当前屏幕配置存一份)"""
@@ -510,36 +527,47 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self.img_off = self.make_box(False)
 
         # ---- 顶栏 ----
-        head = tk.Frame(card, bg=P.head, height=40)
+        # 撞色配色会把顶/底栏单独上色, 文字和悬停色都按栏的颜色算
+        bar_colors = self.bar_fg_colors()
+        bar_head_bg = self.header_bg()
+        bar_foot_bg = self.footer_bg()
+        bar_hover_bg = self.bar_hover_bg()
+        bar_fg = bar_colors["fg"] if bar_colors else P.fg
+        bar_dim = bar_colors["dim"] if bar_colors else P.fg_dim
+        bar_faint = bar_colors["faint"] if bar_colors else P.fg_faint
+        head = tk.Frame(card, bg=bar_head_bg, height=40)
         head.pack(fill="x", side="top")
         head.pack_propagate(False)
         self._head = head
 
         # 顶栏底色画在画布上: 收起动画时每帧重画一遍, 擦掉按钮移动留下的残影
-        self.head_bg = tk.Canvas(head, bg=P.head, highlightthickness=0, bd=0)
+        self.head_bg = tk.Canvas(head, bg=bar_head_bg, highlightthickness=0,
+                                 bd=0)
         self.head_bg.place(x=0, y=0, relwidth=1, relheight=1)
 
-        self.list_dot = tk.Canvas(head, width=10, height=10, bg=P.head,
+        self.list_dot = tk.Canvas(head, width=10, height=10, bg=bar_head_bg,
                                   highlightthickness=0, bd=0)
         self.list_dot.pack(side="left", padx=(14, 2), pady=(2, 0))
-        self.lbl_title = tk.Label(head, text="待办", bg=P.head, fg=P.fg,
+        self.lbl_title = tk.Label(head, text="待办", bg=bar_head_bg, fg=bar_fg,
                                   font=self.f_title, cursor="hand2")
         self.lbl_title.pack(side="left", padx=(0, 8))
         # 未完成条数: 宽度固定, 太长就省略号; 设置里可以关掉
-        self.stat_box = tk.Frame(head, bg=P.head, width=82, height=22)
+        self.stat_box = tk.Frame(head, bg=bar_head_bg, width=82, height=22)
         self.stat_box.pack(side="left", pady=(2, 0))
         self.stat_box.pack_propagate(False)
-        self.lbl_stat = tk.Label(self.stat_box, text="", bg=P.head,
-                                 fg=P.fg_dim, font=self.f_small, anchor="w")
+        self.lbl_stat = tk.Label(self.stat_box, text="", bg=bar_head_bg,
+                                 fg=bar_dim, font=self.f_small, anchor="w")
         self.lbl_stat.pack(fill="both", expand=True)
 
         def icon_btn(text, cmd):
-            b = tk.Label(head, text=text, bg=P.head, fg=P.fg_dim,
+            b = tk.Label(head, text=text, bg=bar_head_bg, fg=bar_dim,
                          font=self.f_item, width=2, cursor="hand2")
             b.pack(side="right", padx=(0, 4), pady=8)
             b.bind("<Button-1>", lambda e, c=cmd: c())
-            b.bind("<Enter>", lambda e, w=b: w.configure(fg=P.fg, bg=P.bg_alt))
-            b.bind("<Leave>", lambda e, w=b: w.configure(fg=P.fg_dim, bg=P.head))
+            b.bind("<Enter>",
+                   lambda e, w=b: w.configure(fg=bar_fg, bg=bar_hover_bg))
+            b.bind("<Leave>",
+                   lambda e, w=b: w.configure(fg=bar_dim, bg=bar_head_bg))
             return b
 
         # 只留折叠按钮: 隐藏走右键菜单, 新建走底栏
@@ -732,7 +760,7 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
             w.bind("<Button-1>", self.grab_focus, add="+")
 
         # ---- 底栏 ----
-        foot = tk.Frame(card, bg=P.bg, height=32)
+        foot = tk.Frame(card, bg=bar_foot_bg, height=32)
         foot.pack(fill="x", side="bottom")
         foot.pack_propagate(False)
         self._foot = foot
@@ -741,12 +769,12 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self._line = line
 
         def flat_btn(parent, text, cmd):
-            b = tk.Label(parent, text=text, bg=P.bg, fg=P.fg_faint,
+            b = tk.Label(parent, text=text, bg=bar_foot_bg, fg=bar_faint,
                          font=self.f_small, cursor="hand2", padx=7)
             b.pack(side="left", pady=7)
             b.bind("<Button-1>", lambda e: cmd())
-            b.bind("<Enter>", lambda e, w=b: w.configure(fg=P.fg))
-            b.bind("<Leave>", lambda e, w=b: w.configure(fg=P.fg_faint))
+            b.bind("<Enter>", lambda e, w=b: w.configure(fg=bar_fg))
+            b.bind("<Leave>", lambda e, w=b: w.configure(fg=bar_faint))
             return b
 
         flat_btn(foot, "\uff0b 新建", self.add_top)
@@ -756,26 +784,26 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         tip_text = "按时间排序" if self.sort_mode == "time" else "双击便签 · 拖动排序"
 
         # 右下角三道斜纹: 无边框窗口没有系统边框, 靠它拖宽高
-        self.grip = tk.Canvas(foot, width=14, height=14, bg=P.bg,
+        self.grip = tk.Canvas(foot, width=14, height=14, bg=bar_foot_bg,
                               highlightthickness=0, bd=0, cursor="sizing")
         for offset in (4, 8, 12):
             self.grip.create_line(14 - offset, 12, 12, 14 - offset,
-                                  fill=P.fg_faint)
+                                  fill=bar_faint)
         self.grip.pack(side="right", padx=(0, 5), pady=(0, 3), anchor="s")
         self.grip.bind("<ButtonPress-1>", self.start_resize)
         self.grip.bind("<B1-Motion>", self.on_resize)
         self.grip.bind("<ButtonRelease-1>", self.end_resize)
 
-        gear = tk.Label(foot, text="\u2699", bg=P.bg, fg=P.fg_faint,
+        gear = tk.Label(foot, text="\u2699", bg=bar_foot_bg, fg=bar_faint,
                         font=self.f_item, cursor="hand2", width=2)
         gear.pack(side="right", padx=(0, 4))
         gear.bind("<Button-1>", lambda e: self.open_settings())
-        gear.bind("<Enter>", lambda e, w=gear: w.configure(fg=P.fg))
-        gear.bind("<Leave>", lambda e, w=gear: w.configure(fg=P.fg_faint))
+        gear.bind("<Enter>", lambda e, w=gear: w.configure(fg=bar_fg))
+        gear.bind("<Leave>", lambda e, w=gear: w.configure(fg=bar_faint))
         self._gear = gear
 
-        self.tip = tk.Label(foot, text=tip_text, bg=P.bg,
-                            fg=P.fg_faint, font=self.f_small)
+        self.tip = tk.Label(foot, text=tip_text, bg=bar_foot_bg,
+                            fg=bar_faint, font=self.f_small)
         self.tip.pack(side="right", padx=(4, 2))
 
         # 底栏和分隔线先占好位置, 列表最后 pack 去分剩下的空间,
@@ -799,6 +827,8 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self.apply_panel_mode()
         self.apply_border_frame()
         self.apply_bars()
+        # hover / 点击会自己把文字色改回主题色, 盯一下再补一次栏上的配色
+        self.watch_bar_tint()
         # 重建界面后按当前宽度再摆一次, 免得统计/提示停在旧状态
         self._win_size = None
         self.fit_width(self.root.winfo_width())
@@ -882,7 +912,10 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self.lbl_title.config(text=text, fg=self.title_fg())
 
     def title_fg(self):
-        """标题该用的文字色: 就是用户配的文字色"""
+        """标题该用的文字色: 顶栏单独上色时跟着栏的颜色走"""
+        colors = self.bar_fg_colors()
+        if colors is not None:
+            return colors["fg"]
         return P.fg
 
     def stop_title_fade(self):
@@ -911,20 +944,21 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
             self.lbl_title.config(text=text, fg=self.title_fg())
             return
         # 皮肤模式下顶栏是透明的, 往透明色上淡才自然
-        backdrop = self.skin_key() if self.skin_spec() is not None else P.head
+        backdrop = self.header_bg()
+        ink = self.title_fg()
         self._title_target = text
         self._title_swapped = False
 
         def frame(progress):
             if progress < 0.5:
                 ratio = progress * 2.0
-                self.lbl_title.config(fg=mix_hex(P.fg, backdrop, ratio))
+                self.lbl_title.config(fg=mix_hex(ink, backdrop, ratio))
                 return
             if not self._title_swapped:
                 self._title_swapped = True
                 self.lbl_title.config(text=self._title_target or text)
             ratio = (progress - 0.5) * 2.0
-            self.lbl_title.config(fg=mix_hex(backdrop, P.fg, ratio))
+            self.lbl_title.config(fg=mix_hex(backdrop, ink, ratio))
 
         def done():
             self._title_tween = None
@@ -2000,6 +2034,19 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
                     "footer_split": False, "footer_color": "#17181d"}
         custom = self.custom_theme()
         if custom is None:
+            builtin = THEMES.get(self.theme) or {}
+            if builtin.get("bars_split"):
+                # 撞色配色: 顶/底栏用强调色, 和主体那块颜色撞起来
+                color = self.accent or builtin.get("bars_color") or P.accent
+                color2 = self.accent or builtin.get("bars_color2") or color
+                extras = dict(defaults)
+                extras.update(
+                    bars_split=True, bars_color=color, bars_color2=color2,
+                    bars_grad=bool(builtin.get("bars_grad")),
+                    bars_angle=builtin.get("bars_angle") or "vertical",
+                    header_split=True, header_color=color,
+                    footer_split=True, footer_color=color)
+                return extras
             return defaults
         border = custom.get("border") or {}
         mode = border.get("mode")
@@ -2907,11 +2954,18 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
             back = mix_color(self.bars_color, self.bars_color2, 0.5)
         # 用户自己配的文字色只要看得清就用他的; 实在糊在一起才自动换黑白
         base = str(P.fg)
-        if abs(brightness(base) - brightness(back)) < 90:
+        if contrast_ratio(base, back) < 3.0:
             base = best_text_color(back)
         return {"fg": base,
                 "dim": mix_color(base, back, 0.25),
                 "faint": mix_color(base, back, 0.45)}
+
+    def bar_hover_bg(self):
+        """顶栏/底栏上的悬停底色: 跟栏同色系, 别用列表的底色"""
+        colors = self.bar_fg_colors()
+        if colors is None:
+            return P.bg_alt
+        return mix_color(self.bars_color, colors["fg"], 0.16)
 
     def retint_bars(self):
         """把顶栏/底栏里的文字按栏的颜色重新上色"""
@@ -3153,6 +3207,8 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self.repaint_area(getattr(self, "_head", None), self.header_bg())
         self.repaint_area(getattr(self, "_foot", None), self.footer_bg())
         self.paint_head_bg()
+        # 底色换了, 栏上的文字也要按新底色重新挑颜色
+        self.retint_bars()
 
     def blank_bg(self):
         """"透明"那一档用色: 皮肤模式是色键, 否则是主题底色"""
