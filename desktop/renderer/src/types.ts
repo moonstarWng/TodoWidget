@@ -1,0 +1,53 @@
+export type Item = {
+  id: string;
+  text: string;
+  done: boolean;
+  open: boolean;
+  pinned: boolean;
+  created: string;
+  completed: string;
+  note: boolean;
+  note_pinned: boolean;
+  children: Item[];
+  leaf?: [number, number];
+};
+
+export type ListInfo = {
+  id: string;
+  name: string;
+  color: string;
+  items: Item[];
+};
+
+export type Palette = Record<string, string | boolean | null>;
+
+export type State = {
+  lists: ListInfo[];
+  current: string;
+  counts: { pending: number; done: number };
+  progress: [number, number];
+  conf: Record<string, unknown>;
+  palette: Palette;
+  themes: Array<{ key: string; name: string; kind: string }>;
+  list_colors: string[];
+  hidden_count: number;
+  deleted_count: number;
+  version: string;
+  new_id?: string;
+  new_list?: string;
+};
+
+declare global {
+  interface Window {
+    todoApi?: {
+      invoke: (method: string, ...args: unknown[]) => Promise<unknown>;
+      resize: (width: number, height: number) => Promise<void>;
+      minimize: () => Promise<void>;
+      hide: () => Promise<void>;
+      setTopmost: (value: boolean) => Promise<void>;
+      setFolded: (value: boolean) => Promise<void>;
+      onFolded: (callback: (value: boolean) => void) => void;
+      getPlatform: () => string;
+    };
+  }
+}
