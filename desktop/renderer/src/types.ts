@@ -19,7 +19,19 @@ export type ListInfo = {
   items: Item[];
 };
 
-export type Palette = Record<string, string | boolean | null>;
+export type Palette = Record<string, unknown>;
+
+export type Skin = {
+  mode: "image" | "gradient";
+  url?: string;
+  start?: string;
+  end?: string;
+  angle?: string;
+  alpha?: number;
+  zoom?: number;
+  offset?: number[];
+  scrim?: string;
+};
 
 export type State = {
   lists: ListInfo[];

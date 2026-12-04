@@ -346,6 +346,11 @@ class WebBackend:
             "bars_color2": extras.get("bars_color2"),
             "bars_grad": bool(extras.get("bars_grad")),
             "bars_angle": extras.get("bars_angle") or "vertical",
+            "radius": int(extras.get("radius") or 0),
+            "border_mode": extras.get("border_mode") or "none",
+            "border_width": int(extras.get("border_width") or 1),
+            "border_color": extras.get("border_color") or P.border,
+            "border_color2": extras.get("border_color2") or P.border,
             "skin": self.skin_public(skin),
         }
 
@@ -356,11 +361,14 @@ class WebBackend:
         data = {"mode": skin["mode"], "alpha": skin.get("alpha") or 0.0}
         if skin["mode"] == "gradient":
             data.update(start=skin.get("start"), end=skin.get("end"),
-                        angle=skin.get("angle") or "vertical")
+                        angle=skin.get("angle") or "vertical",
+                        scrim="off")
         else:
+            custom = skin.get("custom") or {}
             data.update(url=self.image_data_url(skin.get("path") or ""),
                         zoom=skin.get("zoom") or 1.0,
-                        offset=skin.get("offset") or [0.0, 0.0])
+                        offset=skin.get("offset") or [0.0, 0.0],
+                        scrim=custom.get("scrim") or "frost")
         return data
 
     def theme_choices(self):
@@ -686,6 +694,13 @@ class WebBackend:
         if parent_id and (parent_id == item_id
                           or subtree_contains(item, parent_id)):
             return self.state()
+        src_bucket = None
+        src_index = -1
+        for lst in self.store.lists:
+            found_bucket, found_index = find_bucket(lst["items"], item_id)
+            if found_bucket is not None:
+                src_bucket, src_index = found_bucket, found_index
+                break
         for lst in self.store.lists:
             remove(lst["items"], item_id)
         target = self.store.find_item(parent_id) if parent_id else None
@@ -694,6 +709,8 @@ class WebBackend:
             target["open"] = True
         else:
             bucket = self.store.items
+        if src_bucket is bucket and 0 <= src_index < index:
+            index -= 1
         index = max(0, min(int(index), len(bucket)))
         bucket.insert(index, item)
         normalize(self.store.items)

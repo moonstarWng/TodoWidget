@@ -60,6 +60,37 @@ button {
   overflow: hidden;
 }
 .frame.folded { border-radius: 12px; }
+.skin-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: cover;
+  pointer-events: none;
+}
+.skin-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 58%, transparent);
+  backdrop-filter: blur(10px) saturate(1.06);
+  -webkit-backdrop-filter: blur(10px) saturate(1.06);
+}
+.skin-scrim.off {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.titlebar, .progress, .tabs, .rows, .footer { position: relative; z-index: 1; }
+.frame.skin-on .titlebar,
+.frame.skin-on .footer,
+.frame.skin-on .tabs,
+.frame.skin-on .rows { background: transparent; }
+.frame.skin-on.bars-split .titlebar { background: var(--head-bg); }
+.frame.skin-on.bars-split .footer { background: var(--foot-bg); }
+.frame.skin-on .progress { background: color-mix(in srgb, var(--fg) 22%, transparent); }
 
 /* ---------------- 顶栏 ---------------- */
 .titlebar {
@@ -221,6 +252,13 @@ button {
 .row.selected { background: var(--sel); color: #fff; }
 .row.selected .text, .row.selected .leaf, .row.selected .pin, .row.selected .note {
   color: #fff;
+}
+.row.dragging { opacity: .55; }
+.row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.row.drop-inside {
+  background: color-mix(in srgb, var(--bg) 74%, var(--accent));
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 /* 时间排序下的日期隔板 / 已完成分组 */

@@ -12,6 +12,7 @@ const TABS = [
 ];
 
 type RunFn = (method: string, ...args: unknown[]) => Promise<State | null>;
+type ThemeSwatch = State["theme_swatches"][number];
 
 function Chips(props: {
   options: Array<{ label: string; value: string }>;
@@ -37,28 +38,72 @@ function LookPanel(props: { state: State; run: RunFn }) {
   const { state, run } = props;
   const themeKey = String(state.conf.theme || "dark");
   const showStat = Boolean(state.conf.show_stat);
+  const favorites = Array.isArray(state.conf.favorites)
+    ? (state.conf.favorites as string[])
+    : [];
+  const accent = state.conf.accent ? String(state.conf.accent) : "";
+
+  function toggleFavorite(key: string) {
+    const next = favorites.includes(key)
+      ? favorites.filter((item) => item !== key)
+      : [...favorites, key];
+    run("set_conf", { favorites: next });
+  }
+
+  function themeCell(theme: ThemeSwatch) {
+    return (
+      <button
+        key={theme.key}
+        className={`theme-cell${theme.key === themeKey ? " active" : ""}`}
+        title={`${theme.name}（右键收藏）`}
+        onClick={() => run("set_conf", { theme: theme.key })}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          toggleFavorite(theme.key);
+        }}
+      >
+        <span className="theme-swatch" style={{ background: theme.bg }}>
+          {theme.bars ? (
+            <i className="theme-bars" style={{ background: theme.bars }} />
+          ) : null}
+          <i className="theme-dot" style={{ background: theme.accent }} />
+        </span>
+        <span className="theme-name">{theme.name}</span>
+        {favorites.includes(theme.key) ? <span className="theme-star">★</span> : null}
+      </button>
+    );
+  }
+
+  const favoriteThemes = state.theme_swatches.filter((theme) =>
+    favorites.includes(theme.key)
+  );
+
   return (
     <>
+      <h3>我的收藏</h3>
+      <p className="note">在任意配色上右键可以收藏 / 取消收藏。</p>
+      {favoriteThemes.length ? (
+        <div className="theme-grid">{favoriteThemes.map(themeCell)}</div>
+      ) : (
+        <p className="note">还没有收藏</p>
+      )}
       <h3>配色</h3>
       <p className="note">点色块直接换；渐变和自定义配色都会列在这里。</p>
-      <div className="theme-grid">
-        {state.theme_swatches.map((theme) => (
-          <button
-            key={theme.key}
-            className={`theme-cell${theme.key === themeKey ? " active" : ""}`}
-            title={theme.name}
-            onClick={() => run("set_conf", { theme: theme.key })}
-          >
-            <span className="theme-swatch" style={{ background: theme.bg }}>
-              {theme.bars ? (
-                <i className="theme-bars" style={{ background: theme.bars }} />
-              ) : null}
-              <i className="theme-dot" style={{ background: theme.accent }} />
-            </span>
-            <span className="theme-name">{theme.name}</span>
-          </button>
-        ))}
+      <div className="theme-grid">{state.theme_swatches.map(themeCell)}</div>
+      <h3>强调色</h3>
+      <div className="accent-row">
+        <input
+          type="color"
+          className="accent-input"
+          value={accent || String(state.palette.accent || "#5b9cff")}
+          onChange={(event) => run("set_conf", { accent: event.target.value })}
+        />
+        <button className="ghost" onClick={() => run("set_conf", { accent: null })}>
+          跟随配色
+        </button>
+        {accent ? <span className="note">当前 {accent}</span> : null}
       </div>
+      <p className="note">勾选框、进度条、选中项会跟着变。</p>
       <h3>统计</h3>
       <Chips
         options={[

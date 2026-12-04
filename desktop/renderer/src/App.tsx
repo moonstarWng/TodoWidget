@@ -7,7 +7,7 @@ import type {
 } from "react";
 import { invoke, loadState } from "./api";
 import { applyPalette } from "./palette";
-import type { Item, ListInfo, State } from "./types";
+import type { Item, ListInfo, Skin, State } from "./types";
 
 type MenuItem = {
   label?: string;
@@ -28,6 +28,17 @@ type Group = {
   items: Item[];
   children: Group[];
 };
+
+type RowMeta = {
+  id: string;
+  parentId: string;
+  underIndex: number;
+  depth: number;
+  hasKids: boolean;
+  item: Item;
+};
+
+type DropTarget = { id: string; mode: "before" | "after" | "inside" };
 
 function currentList(state: State): ListInfo {
   return state.lists.find((l) => l.id === state.current) || state.lists[0];
@@ -122,6 +133,12 @@ function groupLabel(node: Group) {
   return node.kind === "day" ? fmtDay(node.key === "未知" ? "" : node.key) : node.key;
 }
 
+function cssGradientAngle(angle?: string) {
+  if (angle === "horizontal") return "90deg";
+  if (angle === "diagonal") return "135deg";
+  return "180deg";
+}
+
 type RowProps = {
   item: Item;
   depth: number;
@@ -135,6 +152,9 @@ type RowProps = {
   onSelect: (id: string) => void;
   onContext: (event: ReactMouseEvent, id: string) => void;
   onOpenNote: (id: string) => void;
+  dragId: string | null;
+  dropTarget: DropTarget | null;
+  onRowPointerDown: (event: ReactPointerEvent<HTMLDivElement>, id: string) => void;
 };
 
 function Row(props: RowProps) {
@@ -144,11 +164,16 @@ function Row(props: RowProps) {
   if (hasKids) classes.push("group");
   if (item.done) classes.push("done");
   if (item.id === props.selected) classes.push("selected");
+  if (item.id === props.dragId) classes.push("dragging");
+  if (props.dropTarget && props.dropTarget.id === item.id) {
+    classes.push(`drop-${props.dropTarget.mode}`);
+  }
   return (
     <div
       className={classes.join(" ")}
       style={{ "--depth": depth } as CSSProperties}
       onClick={() => props.onSelect(item.id)}
+      onPointerDown={(event) => props.onRowPointerDown(event, item.id)}
       onContextMenu={(event) => {
         event.preventDefault();
         props.onSelect(item.id);
@@ -287,6 +312,12 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [doneOpen, setDoneOpen] = useState<Record<string, boolean>>({});
   const toastTimer = useRef(0);
+  const rowsRef = useRef<HTMLDivElement | null>(null);
+  const layoutRef = useRef<Map<string, RowMeta>>(new Map());
+  const dragRef = useRef<{ id: string; active: boolean; startX: number; startY: number } | null>(null);
+  const dropRef = useRef<DropTarget | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTargetState] = useState<DropTarget | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -404,6 +435,97 @@ export default function App() {
       return undefined;
     };
     return find(currentList(state)?.items || []);
+  }
+
+  function updateDrop(target: DropTarget | null) {
+    dropRef.current = target;
+    setDropTargetState(target);
+  }
+
+  function subtreeHas(item: Item, targetId: string): boolean {
+    if (item.id === targetId) return true;
+    return item.children.some((child) => subtreeHas(child, targetId));
+  }
+
+  function commitDrop() {
+    const drag = dragRef.current;
+    const target = dropRef.current;
+    if (!drag || !drag.active || !target) return;
+    const meta = layoutRef.current.get(target.id);
+    if (!meta) return;
+    let parentId = meta.parentId;
+    let index = meta.underIndex + (target.mode === "after" ? 1 : 0);
+    if (target.mode === "inside") {
+      parentId = meta.id;
+      index = meta.item.children.length;
+    }
+    run("move_item", drag.id, parentId, index);
+  }
+
+  function onRowPointerDown(event: ReactPointerEvent<HTMLDivElement>, id: string) {
+    if (event.button !== 0 || !state) return;
+    if (String(state.conf.sort_mode || "manual") !== "manual") return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, input, textarea, .edit, .box, .chev, .note, .pin")) {
+      return;
+    }
+    const item = itemById(id);
+    if (!item) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const drag = { id, active: false, startX, startY };
+    dragRef.current = drag;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      /* 某些合成事件不支持捕获，忽略即可 */
+    }
+
+    const move = (ev: PointerEvent) => {
+      if (!drag.active) {
+        if (Math.abs(ev.clientX - startX) < 5 && Math.abs(ev.clientY - startY) < 5) {
+          return;
+        }
+        drag.active = true;
+        setDragId(id);
+        setSelected(id);
+      }
+      const box = rowsRef.current;
+      if (box) {
+        const rect = box.getBoundingClientRect();
+        if (ev.clientY < rect.top + 24) box.scrollTop -= 10;
+        else if (ev.clientY > rect.bottom - 24) box.scrollTop += 10;
+      }
+      const under = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const rowEl = under?.closest(".row") as HTMLElement | null;
+      const targetId = rowEl?.dataset.id;
+      if (!targetId || targetId === id || subtreeHas(item, targetId)) {
+        updateDrop(null);
+        return;
+      }
+      const meta = layoutRef.current.get(targetId);
+      if (!meta) {
+        updateDrop(null);
+        return;
+      }
+      const rect = rowEl.getBoundingClientRect();
+      const ratio = (ev.clientY - rect.top) / Math.max(1, rect.height);
+      let mode: DropTarget["mode"] = ratio < 0.5 ? "before" : "after";
+      if (meta.hasKids && ratio >= 0.28 && ratio <= 0.72) mode = "inside";
+      updateDrop({ id: targetId, mode });
+    };
+
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      if (drag.active) commitDrop();
+      dragRef.current = null;
+      setDragId(null);
+      updateDrop(null);
+    };
+
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
   }
 
   async function commitEdit(id: string, text: string) {
@@ -593,6 +715,9 @@ export default function App() {
     onSelect: setSelected,
     onContext: openRowMenu,
     onOpenNote: (id: string) => window.todoApi?.openNote(id),
+    dragId,
+    dropTarget,
+    onRowPointerDown,
   };
 
   const pending = orderedRoots(
@@ -606,6 +731,60 @@ export default function App() {
     "done"
   );
   const doneGroups = sortMode === "time" ? buildGroups(doneRoots) : [];
+
+  const layout = new Map<string, RowMeta>();
+  if (sortMode === "manual") {
+    const walkLayout = (
+      display: Item[],
+      parentList: Item[],
+      parentId: string,
+      depth: number
+    ) => {
+      for (const item of display) {
+        layout.set(item.id, {
+          id: item.id,
+          parentId,
+          underIndex: parentList.indexOf(item),
+          depth,
+          hasKids: item.children.length > 0,
+          item,
+        });
+        if (item.open && item.children.length) {
+          walkLayout(pinnedFirst(item.children), item.children, item.id, depth + 1);
+        }
+      }
+    };
+    walkLayout(tab === "pending" ? pending : doneRoots, list.items, "", 0);
+  }
+  layoutRef.current = layout;
+
+  const palette = state.palette;
+  const skin = (palette.skin ?? null) as Skin | null;
+  const radius = Number(palette.radius) || 10;
+  const borderMode = String(palette.border_mode || "none");
+  const borderWidth = borderMode === "none" ? 1 : Math.max(1, Number(palette.border_width) || 1);
+  const borderColor = String(
+    borderMode === "none" ? palette.border || "transparent" : palette.border_color || "transparent"
+  );
+  let skinStyle: CSSProperties | null = null;
+  if (skin && skin.mode === "image" && skin.url) {
+    const zoom = Number(skin.zoom) || 1;
+    const offset = skin.offset || [0, 0];
+    skinStyle = {
+      backgroundImage: `url(${skin.url})`,
+      backgroundSize: `${Math.round(zoom * 100)}%`,
+      backgroundPosition: `${50 + (Number(offset[0]) || 0) * 50}% ${50 + (Number(offset[1]) || 0) * 50}%`,
+      opacity: 1 - Math.min(0.8, Number(skin.alpha) || 0),
+    };
+  } else if (skin && skin.mode === "gradient") {
+    skinStyle = {
+      backgroundImage: `linear-gradient(${cssGradientAngle(skin.angle)}, ${skin.start}, ${skin.end})`,
+    };
+  }
+  const frameClasses = ["frame"];
+  if (folded) frameClasses.push("folded");
+  if (skinStyle) frameClasses.push("skin-on");
+  if (palette.bars_split) frameClasses.push("bars-split");
 
   const pendingNodes: JSX.Element[] = [];
   let shownDay = "";
@@ -623,7 +802,14 @@ export default function App() {
   }
 
   return (
-    <div className={`frame${folded ? " folded" : ""}`}>
+    <div
+      className={frameClasses.join(" ")}
+      style={{ borderRadius: radius, borderWidth, borderColor }}
+    >
+      {skinStyle ? <div className="skin-layer" style={skinStyle} /> : null}
+      {skinStyle ? (
+        <div className={`skin-scrim${skin?.scrim === "off" ? " off" : ""}`} />
+      ) : null}
       <div
         className="titlebar drag"
         onContextMenu={openHeaderMenu}
@@ -687,7 +873,7 @@ export default function App() {
               </>
             ) : null}
           </div>
-          <div className="rows">
+          <div className="rows" ref={rowsRef}>
             {error ? <div className="banner">{error}</div> : null}
             {tab === "pending" ? (
               <>
@@ -717,7 +903,7 @@ export default function App() {
             ) : (
               <>
                 {doneRoots.map((item) => (
-                  <Row {...rowProps} key={item.id} item={item} depth={0} />
+                  <TreeItem {...rowProps} key={item.id} item={item} depth={0} />
                 ))}
                 {doneRoots.length === 0 ? (
                   <div className="empty">还没有已完成的任务</div>
