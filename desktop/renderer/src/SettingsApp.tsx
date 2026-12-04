@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke, loadState } from "./api";
 import { applyPalette } from "./palette";
+import ThemeEditor from "./ThemeEditor";
 import type { State } from "./types";
 import "./settings.css";
 
@@ -34,10 +35,18 @@ function Chips(props: {
   );
 }
 
-function LookPanel(props: { state: State; run: RunFn }) {
-  const { state, run } = props;
+function LookPanel(props: {
+  state: State;
+  run: RunFn;
+  onNewTheme: () => void;
+  onEditTheme: (theme: Record<string, any>) => void;
+}) {
+  const { state, run, onNewTheme, onEditTheme } = props;
   const themeKey = String(state.conf.theme || "dark");
   const showStat = Boolean(state.conf.show_stat);
+  const customs = Array.isArray(state.conf.themes)
+    ? (state.conf.themes as Array<Record<string, any>>)
+    : [];
   const favorites = Array.isArray(state.conf.favorites)
     ? (state.conf.favorites as string[])
     : [];
@@ -114,6 +123,20 @@ function LookPanel(props: { state: State; run: RunFn }) {
         onPick={(value) => run("set_conf", { show_stat: value === "1" })}
       />
       <p className="note">顶栏「N 项未完成」的显示开关。</p>
+      <h3>自定义配色</h3>
+      <p className="note">新建或编辑自己的配色（纯色 / 背景图 / 渐变、边框、顶底栏）。</p>
+      {customs.length ? (
+        <div className="custom-list">
+          {customs.map((theme) => (
+            <div className="custom-row" key={String(theme.id)}>
+              <span className="custom-dot" style={{ background: theme.accent || "#5b9cff" }} />
+              <span className="custom-name">{theme.name || "自定义"}</span>
+              <button className="mini" onClick={() => onEditTheme(theme)}>编辑</button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <button className="ghost" onClick={onNewTheme}>＋ 新建配色…</button>
     </>
   );
 }
@@ -213,6 +236,9 @@ export default function SettingsApp() {
   const [state, setState] = useState<State | null>(null);
   const [tab, setTab] = useState("look");
   const [error, setError] = useState("");
+  const [editorTheme, setEditorTheme] = useState<Record<string, any> | null | undefined>(
+    () => (window.location.hash.includes("editor=1") ? null : undefined)
+  );
 
   useEffect(() => {
     let alive = true;
@@ -247,6 +273,33 @@ export default function SettingsApp() {
     }
   }
 
+  async function saveTheme(theme: Record<string, any>) {
+    if (!state) return;
+    const customs = Array.isArray(state.conf.themes)
+      ? (state.conf.themes as Array<Record<string, any>>)
+      : [];
+    const existing = customs.find((item) => item.id === theme.id);
+    const record = { ...(existing || {}), ...theme };
+    const next = [...customs];
+    const index = next.findIndex((item) => item.id === record.id);
+    if (index >= 0) next[index] = record;
+    else next.push(record);
+    await run("set_conf", { themes: next, theme: `custom:${record.id}`, accent: null });
+    setEditorTheme(undefined);
+  }
+
+  async function deleteTheme(id: string) {
+    if (!state) return;
+    const customs = Array.isArray(state.conf.themes)
+      ? (state.conf.themes as Array<Record<string, any>>)
+      : [];
+    const next = customs.filter((item) => item.id !== id);
+    const patch: Record<string, unknown> = { themes: next };
+    if (String(state.conf.theme) === `custom:${id}`) patch.theme = "dark";
+    await run("set_conf", patch);
+    setEditorTheme(undefined);
+  }
+
   return (
     <div className="settings-frame">
       <div className="settings-titlebar drag">
@@ -274,7 +327,14 @@ export default function SettingsApp() {
             ))}
           </nav>
           <div className="settings-content">
-            {tab === "look" ? <LookPanel state={state} run={run} /> : null}
+            {tab === "look" ? (
+              <LookPanel
+                state={state}
+                run={run}
+                onNewTheme={() => setEditorTheme(null)}
+                onEditTheme={(theme) => setEditorTheme(theme)}
+              />
+            ) : null}
             {tab === "sort" ? <SortPanel state={state} run={run} /> : null}
             {tab === "window" ? <WindowPanel state={state} run={run} /> : null}
             {tab === "about" ? <AboutPanel state={state} /> : null}
@@ -284,6 +344,14 @@ export default function SettingsApp() {
       ) : (
         <div className="settings-loading">{error || "加载中…"}</div>
       )}
+      {editorTheme !== undefined ? (
+        <ThemeEditor
+          theme={editorTheme}
+          onClose={() => setEditorTheme(undefined)}
+          onSave={saveTheme}
+          onDelete={deleteTheme}
+        />
+      ) : null}
     </div>
   );
 }

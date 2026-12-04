@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("todoApi", {
   openManager: () => ipcRenderer.invoke("window:open-manager"),
   openNote: (itemId) => ipcRenderer.invoke("window:open-note", itemId),
   pickNoteImage: () => ipcRenderer.invoke("note:pick-image"),
+  pickThemeImage: () => ipcRenderer.invoke("theme:pick-image"),
   onMainFocus: (callback) => ipcRenderer.on("note:main-focus", () => callback()),
   closeWindow: () => ipcRenderer.invoke("window:close"),
   onStateChanged: (callback) => ipcRenderer.on("state-changed", (_event, state) => callback(state)),

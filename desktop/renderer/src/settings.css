@@ -170,6 +170,39 @@
   background: var(--bg-alt);
   cursor: pointer;
 }
+.custom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+.custom-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-alt);
+}
+.custom-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.custom-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.custom-row .mini {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  color: var(--fg-dim);
+}
+.custom-row .mini:hover { background: var(--hover); color: var(--fg); }
 
 /* 选项按钮 */
 .chip-row {

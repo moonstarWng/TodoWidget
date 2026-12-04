@@ -767,7 +767,21 @@ class WebBackend:
 
         :param source: 图片文件路径
         """
-        import shutil
+        return self.copy_image(source, "note_images")
+
+    def add_theme_image(self, source):
+        """把一张图片复制到 theme_bg，返回自定义配色里用的相对路径
+
+        :param source: 图片文件路径
+        """
+        return self.copy_image(source, "theme_bg")
+
+    def copy_image(self, source, folder_name):
+        """复制图片到数据目录下的某个文件夹
+
+        :param source: 图片文件路径
+        :param folder_name: note_images / theme_bg
+        """
         import uuid
         text = str(source or "")
         ext = os.path.splitext(text)[1].lower()
@@ -776,12 +790,12 @@ class WebBackend:
             return ""
         if not os.path.exists(text):
             return ""
-        folder = os.path.join(DATA_DIR, "note_images")
+        folder = os.path.join(DATA_DIR, folder_name)
         try:
             os.makedirs(folder, exist_ok=True)
             name = uuid.uuid4().hex[:10] + ext
             shutil.copy2(text, os.path.join(folder, name))
-            return "note_images/" + name
+            return folder_name + "/" + name
         except Exception:
             return ""
 

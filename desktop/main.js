@@ -396,11 +396,13 @@ function openSettingsWindow() {
   settingsWindow.setMenu(null);
   const index = path.join(__dirname, "dist-renderer", "index.html");
   const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const settingsHash = process.env.TODO_SETTINGS_EDITOR === "1"
+    ? "settings?editor=1" : "settings";
   if (devUrl) {
-    settingsWindow.loadURL(devUrl + "#settings").catch((err) =>
+    settingsWindow.loadURL(devUrl + "#" + settingsHash).catch((err) =>
       log("load settings failed:", err.message));
   } else {
-    settingsWindow.loadFile(index, { hash: "settings" }).catch((err) =>
+    settingsWindow.loadFile(index, { hash: settingsHash }).catch((err) =>
       log("load settings failed:", err.message));
   }
   settingsWindow.once("ready-to-show", () => {
@@ -713,6 +715,22 @@ ipcMain.handle("note:pick-image", async (event) => {
     return await rpc.call("add_note_image", [result.filePaths[0]]);
   } catch (err) {
     log("add note image failed:", err.message);
+    return "";
+  }
+});
+
+ipcMain.handle("theme:pick-image", async (event) => {
+  const win = windowOf(event);
+  const result = await dialog.showOpenDialog(win || mainWindow, {
+    title: "选择背景图片",
+    properties: ["openFile"],
+    filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp"] }],
+  });
+  if (result.canceled || !result.filePaths.length) return "";
+  try {
+    return await rpc.call("add_theme_image", [result.filePaths[0]]);
+  } catch (err) {
+    log("add theme image failed:", err.message);
     return "";
   }
 });
