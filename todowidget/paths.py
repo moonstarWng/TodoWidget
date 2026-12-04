@@ -90,6 +90,13 @@ def copy_data(source, target):
 
 def _resolve():
     """定下数据目录: 有指针听指针, 没有就搬到默认目录(顺带迁一次老数据)"""
+    override = os.environ.get("TODO_DATA_DIR", "").strip()
+    if override:
+        try:
+            os.makedirs(override, exist_ok=True)
+        except OSError:
+            pass
+        return override
     picked = _read_pointer()
     if picked:
         return picked

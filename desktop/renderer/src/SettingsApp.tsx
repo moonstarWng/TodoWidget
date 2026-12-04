@@ -270,6 +270,7 @@ function AboutPanel(props: { state: State }) {
   else if (update.status === "available") message = `发现新版本${update.version ? " v" + update.version : ""}`;
   else if (update.status === "downloading") message = `正在下载 ${update.percent || 0}%`;
   else if (update.status === "downloaded") message = `新版本已下载${update.version ? " v" + update.version : ""}，重启安装`;
+  else if (update.status === "installing") message = "正在替换文件并重启…";
   else if (update.status === "error") message = `检查失败：${update.message || ""}`;
 
   return (

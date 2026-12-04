@@ -5,3 +5,5 @@ release/
 backend-dist/
 build-backend/
 *.log
+test-results/
+playwright-report/

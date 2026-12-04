@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { ClipboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { invoke } from "./api";
 import type { Item, State } from "./types";
 import "./note.css";
@@ -20,6 +20,22 @@ const START_PREVIEW = NOTE_HASH.includes("preview=1");
 function assetUrl(token: string) {
   const clean = String(token || "").replace(/^\/+/, "");
   return `todo-asset://local/${clean}`;
+}
+
+const IMAGE_RE = /!\[[^\]]*\]\(([^)]+)\)/g;
+
+function imageTokens(text: string): string[] {
+  const found: string[] = [];
+  IMAGE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = IMAGE_RE.exec(text)) !== null) {
+    if (!found.includes(match[1])) found.push(match[1]);
+  }
+  return found;
+}
+
+function openImage(token: string) {
+  void window.todoApi?.viewImage(token);
 }
 
 function findItem(state: State, itemId: string): Item | undefined {
@@ -48,8 +64,16 @@ function inlineNodes(text: string): ReactNode[] {
     if (match.index > last) nodes.push(text.slice(last, match.index));
     const key = `inline-${index++}`;
     if (match[1]) {
+      const token = match[2];
       nodes.push(
-        <img key={key} className="note-img" src={assetUrl(match[2])} alt="" />
+        <img
+          key={key}
+          className="note-img"
+          src={assetUrl(token)}
+          alt=""
+          title="单击查看大图"
+          onClick={() => openImage(token)}
+        />
       );
     } else if (match[3]) {
       nodes.push(<strong key={key}>{match[4]}</strong>);
@@ -240,9 +264,7 @@ export default function NoteApp() {
     }
   }
 
-  async function pickImage() {
-    const token = await window.todoApi?.pickNoteImage();
-    if (!token) return;
+  function insertTokenAtCursor(token: string) {
     const area = areaRef.current;
     let nextText;
     if (editing && area) {
@@ -256,6 +278,27 @@ export default function NoteApp() {
     setText(nextText);
     scheduleSave(nextText);
     window.setTimeout(() => areaRef.current?.focus(), 30);
+  }
+
+  async function pickImage() {
+    const token = await window.todoApi?.pickNoteImage();
+    if (!token) return;
+    insertTokenAtCursor(token);
+  }
+
+  async function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const items = Array.from(event.clipboardData?.items || []);
+    const hasImage = items.some(
+      (item) => item.kind === "file" && item.type.startsWith("image/")
+    );
+    if (!hasImage) return;
+    event.preventDefault();
+    const token = await window.todoApi?.pasteNoteImage();
+    if (token) {
+      insertTokenAtCursor(token);
+    } else {
+      setError("剪贴板里的图片没能存下来");
+    }
   }
 
   async function toggleMode() {
@@ -304,6 +347,8 @@ export default function NoteApp() {
     );
   }
 
+  const images = imageTokens(text);
+
   return (
     <div className="note-frame">
       <div className="note-head drag">
@@ -327,14 +372,32 @@ export default function NoteApp() {
       </div>
       <div className="note-body">
         {editing ? (
-          <textarea
-            ref={areaRef}
-            className="note-text"
-            value={text}
-            spellCheck={false}
-            onChange={(event) => changeText(event.target.value)}
-            placeholder="写点什么… 支持 **粗体**、`代码`、- 列表、![](图片)"
-          />
+          <div className="note-edit">
+            <textarea
+              ref={areaRef}
+              className="note-text"
+              value={text}
+              spellCheck={false}
+              onChange={(event) => changeText(event.target.value)}
+              onPaste={onPaste}
+              placeholder="写点什么… 支持 **粗体**、`代码`、- 列表、![](图片)"
+            />
+            {images.length ? (
+              <div className="note-images">
+                <span className="note-images-label">图片</span>
+                {images.map((token) => (
+                  <button
+                    key={token}
+                    className="note-thumb"
+                    title={`查看 ${token}`}
+                    onClick={() => openImage(token)}
+                  >
+                    <img src={assetUrl(token)} alt="" draggable={false} />
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
         ) : (
           <div className="note-preview">{renderMarkdown(text)}</div>
         )}

@@ -171,6 +171,7 @@ function Row(props: RowProps) {
   return (
     <div
       className={classes.join(" ")}
+      data-id={item.id}
       style={{ "--depth": depth } as CSSProperties}
       onClick={() => props.onSelect(item.id)}
       onPointerDown={(event) => props.onRowPointerDown(event, item.id)}
@@ -360,6 +361,14 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [dialog]);
+
+  useEffect(() => {
+    const onPointerDown = () => {
+      window.todoApi?.notifyMainClick();
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, []);
 
   function showToast(text: string) {
     window.clearTimeout(toastTimer.current);

@@ -1,6 +1,5 @@
 const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, shell,
-  protocol, net, dialog } = require("electron");
-const { autoUpdater } = require("electron-updater");
+  protocol, net, dialog, clipboard } = require("electron");
 const { spawn } = require("child_process");
 const { pathToFileURL } = require("url");
 const fs = require("fs");
@@ -13,8 +12,14 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-autoUpdater.autoDownload = false;
-autoUpdater.autoInstallOnAppQuit = true;
+const RELEASES_API = "https://api.github.com/repos/moonstarWng/TodoWidget/releases/latest";
+const UPDATE_HEADERS = {
+  "User-Agent": "TodoWidget-updater",
+  Accept: "application/vnd.github+json",
+};
+let updateAsset = null;
+let updateVersion = "";
+let downloadedUpdate = "";
 
 function broadcastUpdate(status) {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -22,21 +27,157 @@ function broadcastUpdate(status) {
   }
 }
 
-autoUpdater.on("update-available", (info) => {
-  broadcastUpdate({ status: "available", version: info.version });
-});
-autoUpdater.on("update-not-available", (info) => {
-  broadcastUpdate({ status: "latest", version: info.version });
-});
-autoUpdater.on("update-downloaded", (info) => {
-  broadcastUpdate({ status: "downloaded", version: info.version });
-});
-autoUpdater.on("download-progress", (progress) => {
-  broadcastUpdate({ status: "downloading", percent: Math.round(progress.percent) });
-});
-autoUpdater.on("error", (err) => {
-  broadcastUpdate({ status: "error", message: err.message });
-});
+function parseVersion(text) {
+  return String(text || "")
+    .split(/[^0-9]+/)
+    .filter(Boolean)
+    .map((piece) => Number(piece));
+}
+
+function compareVersion(left, right) {
+  const a = parseVersion(left);
+  const b = parseVersion(right);
+  const total = Math.max(a.length, b.length);
+  for (let index = 0; index < total; index += 1) {
+    const x = a[index] || 0;
+    const y = b[index] || 0;
+    if (x !== y) return x > y ? 1 : -1;
+  }
+  return 0;
+}
+
+async function checkUpdate() {
+  if (!app.isPackaged) return { status: "dev" };
+  try {
+    broadcastUpdate({ status: "checking" });
+    const response = await net.fetch(RELEASES_API, { headers: UPDATE_HEADERS });
+    if (!response.ok) {
+      throw new Error(`GitHub 返回 ${response.status}`);
+    }
+    const release = await response.json();
+    const version = String(release.tag_name || "").replace(/^[vV]/, "");
+    if (!version) throw new Error("发布里没有版本号");
+    if (compareVersion(version, app.getVersion()) <= 0) {
+      updateAsset = null;
+      return { status: "latest", version };
+    }
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    const exact = `待办清单-${version}.exe`;
+    const asset = assets.find((item) => item.name === exact)
+      || assets.find((item) => /^待办清单-.*\.exe$/i.test(item.name || ""));
+    if (!asset) throw new Error("发布里没有找到程序文件");
+    updateAsset = asset;
+    updateVersion = version;
+    return {
+      status: "available",
+      version,
+      url: asset.browser_download_url,
+      size: asset.size,
+    };
+  } catch (err) {
+    log("update check failed:", err.message);
+    broadcastUpdate({ status: "error", message: err.message });
+    return { status: "error", message: err.message };
+  }
+}
+
+async function downloadUpdate() {
+  if (!app.isPackaged) return { status: "dev" };
+  if (!updateAsset || !updateVersion) {
+    const checked = await checkUpdate();
+    if (checked.status !== "available") return checked;
+  }
+  const folder = path.join(app.getPath("temp"), "todo-update");
+  const dest = path.join(folder, updateAsset.name || `待办清单-${updateVersion}.exe`);
+  try {
+    await fs.promises.mkdir(folder, { recursive: true });
+    const response = await net.fetch(updateAsset.browser_download_url, {
+      headers: { "User-Agent": UPDATE_HEADERS["User-Agent"] },
+    });
+    if (!response.ok) throw new Error(`下载返回 ${response.status}`);
+    const total = Number(response.headers.get("content-length") || 0);
+    const stream = fs.createWriteStream(dest);
+    const reader = response.body.getReader();
+    let seen = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      stream.write(Buffer.from(value));
+      seen += value.length;
+      if (total) {
+        broadcastUpdate({
+          status: "downloading",
+          percent: Math.min(100, Math.round((seen / total) * 100)),
+        });
+      }
+    }
+    await new Promise((resolve, reject) => {
+      stream.end(resolve);
+      stream.on("error", reject);
+    });
+    const stat = await fs.promises.stat(dest);
+    if (stat.size < 1024 * 1024) throw new Error("下载的文件不完整");
+    const header = Buffer.alloc(2);
+    const handle = await fs.promises.open(dest, "r");
+    await handle.read(header, 0, 2, 0);
+    await handle.close();
+    if (header.toString("latin1") !== "MZ") throw new Error("下载到的不是程序文件");
+    downloadedUpdate = dest;
+    return { status: "downloaded", version: updateVersion };
+  } catch (err) {
+    log("update download failed:", err.message);
+    try {
+      if (fs.existsSync(dest)) fs.rmSync(dest, { force: true });
+    } catch (cleanupError) {
+      log("update cleanup failed:", cleanupError.message);
+    }
+    broadcastUpdate({ status: "error", message: err.message });
+    return { status: "error", message: err.message };
+  }
+}
+
+function installUpdate() {
+  if (!app.isPackaged) return { status: "dev" };
+  const target = process.env.PORTABLE_EXECUTABLE_FILE || "";
+  if (!target || !downloadedUpdate || !fs.existsSync(downloadedUpdate)) {
+    const message = "没有下载好的更新，请先检查并下载";
+    broadcastUpdate({ status: "error", message });
+    return { status: "error", message };
+  }
+  const old = target + ".old";
+  try {
+    if (fs.existsSync(old)) fs.rmSync(old, { force: true });
+    fs.renameSync(target, old);
+  } catch (err) {
+    const message = `没法替换正在运行的程序：${err.message}`;
+    broadcastUpdate({ status: "error", message });
+    return { status: "error", message };
+  }
+  try {
+    fs.copyFileSync(downloadedUpdate, target);
+  } catch (err) {
+    try {
+      fs.renameSync(old, target);
+    } catch (restoreError) {
+      log("update restore failed:", restoreError.message);
+    }
+    const message = `替换新版本失败：${err.message}`;
+    broadcastUpdate({ status: "error", message });
+    return { status: "error", message };
+  }
+  const command = `ping -n 4 127.0.0.1 >nul & start "" "${target}"`;
+  try {
+    spawn("cmd", ["/c", command], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    }).unref();
+  } catch (err) {
+    log("update restart failed:", err.message);
+  }
+  setTimeout(() => quitApp(), 300);
+  return { status: "installing" };
+}
 
 const REPO_ROOT = path.join(__dirname, "..");
 const SHADOW_MARGIN = 16;
@@ -53,6 +194,8 @@ let rpc = null;
 let dataDir = "";
 const noteWindows = new Map();
 const noteTimers = new Map();
+let imageViewer = null;
+const INFO_BAR_H = 26;
 let quitting = false;
 let folded = false;
 let saveTimer = null;
@@ -615,9 +758,112 @@ function closeNoteWindows() {
     if (!win.isDestroyed()) win.close();
   }
   noteWindows.clear();
+  closeImageViewer();
+}
+
+/**
+ * 关掉已经打开的看图窗口（重复点图片不会开出第二个）。
+ */
+function closeImageViewer() {
+  if (imageViewer && !imageViewer.isDestroyed()) imageViewer.close();
+  imageViewer = null;
+}
+
+/**
+ * 大图查看窗口：深色外框 + 右上角关闭 + 底部信息条，可拖动，Esc/失焦关闭。
+ * @param {string} relPath 相对于数据目录的图片路径（如 note_images/xxx.png）
+ */
+function openImageViewer(relPath) {
+  const clean = String(relPath || "").replace(/^\/+/, "");
+  if (!clean || !dataDir) return;
+  const root = path.resolve(dataDir);
+  const full = path.resolve(root, clean);
+  if (!(full === root || full.startsWith(root + path.sep))) return;
+  closeImageViewer();
+
+  let naturalW = 480;
+  let naturalH = 360;
+  try {
+    const size = nativeImage.createFromPath(full).getSize();
+    if (size.width > 0 && size.height > 0) {
+      naturalW = size.width;
+      naturalH = size.height;
+    }
+  } catch (err) {
+    log("read image size failed:", err.message);
+  }
+
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const limitW = Math.max(240, Math.floor(area.width * 0.8));
+  const limitH = Math.max(180, Math.floor((area.height - 80) * 0.8));
+  const ratio = Math.min(1, limitW / naturalW, limitH / naturalH);
+  const viewW = Math.max(1, Math.round(naturalW * ratio));
+  const viewH = Math.max(1, Math.round(naturalH * ratio));
+  const width = viewW + 26;
+  const height = viewH + 26 + INFO_BAR_H;
+  const x = area.x + Math.max(0, Math.floor((area.width - width) / 2));
+  const y = area.y + Math.max(0, Math.floor((area.height - height) / 2));
+
+  const win = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: false,
+    alwaysOnTop: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.setMenu(null);
+  imageViewer = win;
+  win.on("closed", () => {
+    if (imageViewer === win) imageViewer = null;
+  });
+  win.on("blur", () => {
+    if (win.isDestroyed()) return;
+    setTimeout(() => {
+      if (imageViewer === win && !win.isDestroyed() && !win.isFocused()) win.close();
+    }, 300);
+  });
+
+  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const hash = "view/" + encodeURIComponent(clean);
+  if (devUrl) {
+    win.loadURL(devUrl + "#" + hash)
+      .catch((err) => log("load viewer failed:", err.message));
+  } else {
+    win.loadFile(index, { hash })
+      .catch((err) => log("load viewer failed:", err.message));
+  }
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) win.show();
+  });
 }
 
 async function start() {
+  const portable = process.env.PORTABLE_EXECUTABLE_FILE || "";
+  if (portable) {
+    try {
+      const old = portable + ".old";
+      if (fs.existsSync(old)) fs.rmSync(old, { force: true });
+    } catch (err) {
+      log("cleanup old update failed:", err.message);
+    }
+  }
   rpc = new RpcClient(backendSpec());
   rpc.start();
   let state = null;
@@ -675,6 +921,12 @@ async function start() {
   if (process.env.TODO_OPEN_NOTE) {
     setTimeout(() => openNoteWindow(process.env.TODO_OPEN_NOTE), 800);
   }
+  if (process.env.TODO_TEST_UPDATE === "1") {
+    setTimeout(async () => {
+      const result = await checkUpdate();
+      log("update check result:", JSON.stringify(result));
+    }, 1500);
+  }
 }
 
 const NO_BROADCAST = new Set([
@@ -730,6 +982,54 @@ ipcMain.handle("window:open-manager", () => {
 
 ipcMain.handle("window:open-note", (_event, itemId) => {
   openNoteWindow(String(itemId));
+});
+
+ipcMain.handle("notes:main-click", () => {
+  for (const win of noteWindows.values()) {
+    if (!win.isDestroyed()) win.webContents.send("note:main-focus");
+  }
+});
+
+ipcMain.handle("note:view-image", (_event, relPath) => {
+  openImageViewer(relPath);
+});
+
+/**
+ * 读剪贴板里的图片（截图/复制的图片文件）并存进数据目录，返回便签相对路径。
+ * 剪贴板里没有图片时返回空串，前端照常走默认粘贴。
+ */
+ipcMain.handle("note:paste-image", async () => {
+  try {
+    const image = clipboard.readImage();
+    let source = "";
+    let temp = "";
+    if (image && !image.isEmpty()) {
+      const size = image.getSize();
+      if (size.width < 2 || size.height < 2) return "";
+      temp = path.join(app.getPath("temp"), `todo-paste-${Date.now()}.png`);
+      await fs.promises.writeFile(temp, image.toPNG());
+      source = temp;
+    } else {
+      const raw = clipboard.read("FileNameW");
+      const text = String(raw || "").replace(/\u0000+/g, "").trim();
+      if (!text) return "";
+      const ext = path.extname(text).toLowerCase();
+      if (!/\.(png|jpg|jpeg|gif|webp|bmp)$/.test(ext)) return "";
+      source = text;
+    }
+    const token = await rpc.call("add_note_image", [source]);
+    if (temp) {
+      try {
+        fs.rmSync(temp, { force: true });
+      } catch (err) {
+        log("remove paste temp failed:", err.message);
+      }
+    }
+    return token || "";
+  } catch (err) {
+    log("paste image failed:", err.message);
+    return "";
+  }
 });
 
 ipcMain.handle("note:pick-image", async (event) => {
@@ -817,33 +1117,9 @@ ipcMain.handle("app:autostart-set", (_event, value) => {
   }
 });
 
-ipcMain.handle("update:check", async () => {
-  if (!app.isPackaged) return { status: "dev" };
-  try {
-    await autoUpdater.checkForUpdates();
-    return { status: "checking" };
-  } catch (err) {
-    log("update check failed:", err.message);
-    broadcastUpdate({ status: "error", message: err.message });
-    return { status: "error", message: err.message };
-  }
-});
-
-ipcMain.handle("update:download", async () => {
-  if (!app.isPackaged) return { status: "dev" };
-  try {
-    await autoUpdater.downloadUpdate();
-    return { status: "downloading" };
-  } catch (err) {
-    log("update download failed:", err.message);
-    broadcastUpdate({ status: "error", message: err.message });
-    return { status: "error", message: err.message };
-  }
-});
-
-ipcMain.handle("update:install", () => {
-  if (app.isPackaged) autoUpdater.quitAndInstall();
-});
+ipcMain.handle("update:check", () => checkUpdate());
+ipcMain.handle("update:download", () => downloadUpdate());
+ipcMain.handle("update:install", () => installUpdate());
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

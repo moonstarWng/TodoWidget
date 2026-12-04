@@ -87,8 +87,11 @@ declare global {
       openManager: () => Promise<void>;
       openNote: (itemId: string) => Promise<void>;
       pickNoteImage: () => Promise<string>;
+      viewImage: (relPath: string) => Promise<void>;
+      pasteNoteImage: () => Promise<string>;
       pickThemeImage: () => Promise<string>;
       onMainFocus: (callback: () => void) => void;
+      notifyMainClick: () => Promise<void>;
       closeWindow: () => Promise<void>;
       onStateChanged: (callback: (state: State) => void) => void;
       openExternal: (url: string) => Promise<void>;
