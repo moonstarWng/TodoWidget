@@ -470,7 +470,7 @@ export default function App() {
     const extra = state.hidden_count + state.deleted_count;
     items.push({
       label: extra ? `清单管理…（${extra} 项已隐藏/删除）` : "清单管理…",
-      action: () => showToast("清单管理窗口下一步接入"),
+      action: () => window.todoApi?.openManager(),
     });
     openMenu(rect.left, rect.bottom + 2, items);
   }
@@ -482,7 +482,7 @@ export default function App() {
     openMenu(event.clientX, event.clientY, [
       { label: "设置…", action: () => window.todoApi?.openSettings() },
       { separator: true },
-      { label: "清单管理…", action: () => showToast("清单管理窗口下一步接入") },
+      { label: "清单管理…", action: () => window.todoApi?.openManager() },
       { label: "隐藏", action: () => window.todoApi?.hide() },
       { separator: true },
       {

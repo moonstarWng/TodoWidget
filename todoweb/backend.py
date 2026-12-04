@@ -12,6 +12,7 @@ import base64
 import json
 import os
 import shutil
+from datetime import datetime
 
 from PIL import Image
 
@@ -447,6 +448,7 @@ class WebBackend:
             "list_colors": list(LIST_COLORS),
             "hidden_count": len(self.store.hidden_lists()),
             "deleted_count": len(self.store.deleted_lists()),
+            "manage_lists": self.manage_lists(),
             "version": APP_VERSION,
         }
 
@@ -515,6 +517,85 @@ class WebBackend:
         if self.store.delete_list_soft(list_id):
             self.store.save()
         return self.state()
+
+    def set_list_hidden(self, list_id, hidden):
+        """隐藏 / 取消隐藏清单
+
+        :param list_id: 清单 id
+        :param hidden: True 隐藏
+        """
+        if self.store.set_list_hidden(list_id, bool(hidden)):
+            self.store.save()
+        return self.state()
+
+    def restore_list(self, list_id):
+        """从隐藏 / 已删除里恢复清单
+
+        :param list_id: 清单 id
+        """
+        if self.store.restore_list(list_id):
+            self.store.save()
+            self.store.ensure_current()
+        return self.state()
+
+    def purge_list(self, list_id):
+        """彻底删除清单（不能恢复）
+
+        :param list_id: 清单 id
+        """
+        if self.store.delete_list_permanent(list_id):
+            self.store.save()
+        return self.state()
+
+    def count_items(self, lst):
+        """清单里有多少条任务（含子任务）
+
+        :param lst: 清单字典
+        """
+        total = 0
+
+        def walk(items):
+            nonlocal total
+            for item in items:
+                total += 1
+                walk(item.get("children") or [])
+
+        walk(lst.get("items") or [])
+        return total
+
+    def deleted_days_left(self, lst):
+        """已删除清单还剩几天
+
+        :param lst: 清单字典
+        """
+        stamp = lst.get("deleted_at") or ""
+        if not stamp:
+            return 30
+        try:
+            when = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S")
+            return max(0, 30 - (datetime.now() - when).days)
+        except Exception:
+            return 30
+
+    def manage_lists(self):
+        """清单管理窗口要显示的全部清单"""
+        out = []
+        groups = (
+            ("normal", self.store.visible_lists()),
+            ("hidden", self.store.hidden_lists()),
+            ("deleted", self.store.deleted_lists()),
+        )
+        for kind, lists in groups:
+            for lst in lists:
+                out.append({
+                    "id": lst.get("id"),
+                    "name": lst.get("name") or "未命名",
+                    "color": lst.get("color") or LIST_COLORS[0],
+                    "kind": kind,
+                    "count": self.count_items(lst),
+                    "days_left": self.deleted_days_left(lst) if kind == "deleted" else 0,
+                })
+        return out
 
     # ---------------- 任务 ----------------
     def add_item(self, parent_id=""):

@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("todoApi", {
   setFolded: (value) => ipcRenderer.invoke("window:folded", value),
   onFolded: (callback) => ipcRenderer.on("folded-changed", (_event, value) => callback(value)),
   openSettings: () => ipcRenderer.invoke("window:open-settings"),
+  openManager: () => ipcRenderer.invoke("window:open-manager"),
   openNote: (itemId) => ipcRenderer.invoke("window:open-note", itemId),
   pickNoteImage: () => ipcRenderer.invoke("note:pick-image"),
   onMainFocus: (callback) => ipcRenderer.on("note:main-focus", () => callback()),

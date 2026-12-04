@@ -21,6 +21,7 @@ const DEFAULT_H = 473;
 
 let mainWindow = null;
 let settingsWindow = null;
+let managerWindow = null;
 let tray = null;
 let rpc = null;
 let dataDir = "";
@@ -418,6 +419,69 @@ function broadcastState(sender, result) {
   }
 }
 
+function openManagerWindow() {
+  if (managerWindow && !managerWindow.isDestroyed()) {
+    managerWindow.show();
+    managerWindow.focus();
+    return;
+  }
+  const width = 440 + SHADOW_MARGIN * 2;
+  const height = 460 + SHADOW_MARGIN * 2;
+  let x;
+  let y;
+  if (mainWindow) {
+    const b = mainWindow.getBounds();
+    x = Math.round(b.x + b.width / 2 - width / 2);
+    y = Math.round(b.y + b.height / 2 - height / 2);
+  } else {
+    const area = screen.getPrimaryDisplay().workArea;
+    x = Math.round(area.x + (area.width - width) / 2);
+    y = Math.round(area.y + (area.height - height) / 2);
+  }
+  const area = screen.getDisplayNearestPoint({ x, y }).workArea;
+  x = Math.max(area.x + 8, Math.min(x, area.x + area.width - width - 8));
+  y = Math.max(area.y + 8, Math.min(y, area.y + area.height - height - 8));
+  managerWindow = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    parent: mainWindow || undefined,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  managerWindow.setMenuBarVisibility(false);
+  managerWindow.setMenu(null);
+  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    managerWindow.loadURL(devUrl + "#manage")
+      .catch((err) => log("load manager failed:", err.message));
+  } else {
+    managerWindow.loadFile(index, { hash: "manage" })
+      .catch((err) => log("load manager failed:", err.message));
+  }
+  managerWindow.once("ready-to-show", () => {
+    if (managerWindow) managerWindow.show();
+  });
+  managerWindow.on("closed", () => {
+    managerWindow = null;
+  });
+}
+
 function parseNoteSize(value) {
   const match = /^(\d+)x(\d+)$/.exec(String(value || ""));
   if (!match) return { width: 400, height: 320 };
@@ -574,6 +638,9 @@ async function start() {
   if (process.env.TODO_OPEN_SETTINGS === "1") {
     setTimeout(openSettingsWindow, 800);
   }
+  if (process.env.TODO_OPEN_MANAGER === "1") {
+    setTimeout(openManagerWindow, 800);
+  }
   if (process.env.TODO_OPEN_NOTE) {
     setTimeout(() => openNoteWindow(process.env.TODO_OPEN_NOTE), 800);
   }
@@ -623,6 +690,11 @@ ipcMain.handle("window:hide", (event) => {
   if (win === mainWindow) closeNoteWindows();
   win.hide();
   if (win === mainWindow && settingsWindow) settingsWindow.hide();
+  if (win === mainWindow && managerWindow) managerWindow.hide();
+});
+
+ipcMain.handle("window:open-manager", () => {
+  openManagerWindow();
 });
 
 ipcMain.handle("window:open-note", (_event, itemId) => {

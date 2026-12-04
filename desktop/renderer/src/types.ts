@@ -40,6 +40,14 @@ export type State = {
   list_colors: string[];
   hidden_count: number;
   deleted_count: number;
+  manage_lists: Array<{
+    id: string;
+    name: string;
+    color: string;
+    kind: string;
+    count: number;
+    days_left: number;
+  }>;
   version: string;
   new_id?: string;
   new_list?: string;
@@ -57,6 +65,7 @@ declare global {
       setFolded: (value: boolean) => Promise<void>;
       onFolded: (callback: (value: boolean) => void) => void;
       openSettings: () => Promise<void>;
+      openManager: () => Promise<void>;
       openNote: (itemId: string) => Promise<void>;
       pickNoteImage: () => Promise<string>;
       onMainFocus: (callback: () => void) => void;
