@@ -45,6 +45,7 @@ declare global {
       minimize: () => Promise<void>;
       hide: () => Promise<void>;
       setTopmost: (value: boolean) => Promise<void>;
+      quit: () => Promise<void>;
       setFolded: (value: boolean) => Promise<void>;
       onFolded: (callback: (value: boolean) => void) => void;
       getPlatform: () => string;

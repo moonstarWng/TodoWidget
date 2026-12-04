@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld("todoApi", {
   resize: (width, height) => ipcRenderer.invoke("window:resize", width, height),
   minimize: () => ipcRenderer.invoke("window:minimize"),
   hide: () => ipcRenderer.invoke("window:hide"),
+  quit: () => ipcRenderer.invoke("window:quit"),
   setTopmost: (value) => ipcRenderer.invoke("window:topmost", value),
   setFolded: (value) => ipcRenderer.invoke("window:folded", value),
   onFolded: (callback) => ipcRenderer.on("folded-changed", (_event, value) => callback(value)),

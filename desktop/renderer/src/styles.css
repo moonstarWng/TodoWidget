@@ -73,6 +73,16 @@ button {
   color: var(--head-fg);
 }
 .frame.folded .titlebar { height: 100%; }
+.title-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 62%;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+.title-btn:hover { background: color-mix(in srgb, var(--head-bg) 84%, var(--head-fg)); }
 .dot {
   width: 10px;
   height: 10px;
@@ -208,6 +218,161 @@ button {
 .row.done { color: var(--done); }
 .row.done .text { text-decoration: line-through; }
 .row.done.group { color: var(--done); }
+.row.selected { background: var(--sel); color: #fff; }
+.row.selected .text, .row.selected .leaf, .row.selected .pin, .row.selected .note {
+  color: #fff;
+}
+
+/* 时间排序下的日期隔板 / 已完成分组 */
+.sep {
+  height: 26px;
+  display: flex;
+  align-items: flex-end;
+  padding: 0 8px 3px 10px;
+  font-size: 11px;
+  color: var(--fg-faint);
+  letter-spacing: .03em;
+}
+.gsep {
+  --depth: 0;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px calc(4px + var(--depth) * 18px);
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+.gsep:hover { background: var(--hover); color: var(--fg-dim); }
+.gsep .chev { width: 15px; height: 15px; }
+.gsep .chev::before {
+  left: 5px; top: 4px;
+  border-left-width: 4px;
+  border-top-width: 3px;
+  border-bottom-width: 3px;
+}
+.gname { flex: none; }
+.gcount { margin-left: auto; font-size: 10px; }
+
+/* ---------------- 菜单 ---------------- */
+.menu-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+.menu {
+  position: fixed;
+  z-index: 41;
+  min-width: 176px;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-alt);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+}
+.menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--fg);
+}
+.menu-item:hover { background: var(--hover); }
+.menu-item:disabled { opacity: .38; cursor: default; }
+.menu-item:disabled:hover { background: transparent; }
+.menu-item.danger { color: #ff8a95; }
+.menu-check { width: 12px; flex: none; color: var(--accent); }
+.menu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+
+/* ---------------- 对话框 ---------------- */
+.dialog-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, .38);
+}
+.dialog {
+  width: min(268px, calc(100% - 36px));
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .5);
+}
+.dialog-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.dialog-input {
+  width: 100%;
+  height: 27px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  outline: none;
+  user-select: text;
+}
+.dialog-input:focus { border-color: var(--accent); }
+.dialog-msg {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-dim);
+  margin-bottom: 10px;
+  word-break: break-word;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.ghost, .primary {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.ghost {
+  color: var(--fg-dim);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.ghost:hover { color: var(--fg); background: var(--hover); }
+.primary {
+  color: #fff;
+  background: var(--accent);
+}
+.primary.danger { background: #c94a5c; }
+.primary:hover { filter: brightness(1.08); }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  z-index: 70;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-alt);
+  color: var(--fg);
+  font-size: 11px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .45);
+  white-space: nowrap;
+}
+
 
 .chev {
   width: 16px;
