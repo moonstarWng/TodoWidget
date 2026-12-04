@@ -48,7 +48,6 @@ class SettingsMixin:
             try:
                 self.settings_win.deiconify()
                 self.settings_win.lift()
-                self.settings_win.grab_set()
                 self.settings_win.focus_force()
                 return
             except Exception:
@@ -147,14 +146,8 @@ class SettingsMixin:
                     pass
             win.after(60, restore_scroll)
             win.after(200, restore_scroll)
-        # 模态: 设置关掉之前, 点主界面不会起作用
-        try:
-            win.grab_set()
-        except Exception:
-            pass
-        # 点到设置外面(主界面)时, 抓取会把事件送到设置窗口来;
-        # 这里接住并抖一下设置窗口, 让用户知道要点的是设置
-        win.bind("<Button-1>", self.on_settings_click, add="+")
+        # 设置和主界面可以同时用(不再 grab), 这里只把设置抬到前面
+        win.lift()
 
     def build_settings_head(self, body):
         """窗口顶栏: 标题 + 关闭按钮, 按住可以挪窗口"""
@@ -224,17 +217,10 @@ class SettingsMixin:
         return 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()
 
     def close_settings(self):
-        """关掉设置窗口, 顺便把模态抓取放开"""
+        """关掉设置窗口"""
         self.close_theme_editor()
         win = self.settings_win
         self.settings_win = None
-        job = getattr(self, "_settings_pulse_job", None)
-        self._settings_pulse_job = None
-        if job is not None and win is not None:
-            try:
-                win.after_cancel(job)
-            except Exception:
-                pass
         self._settings_chips = {}
         shadow = getattr(self, "_settings_shadow", None)
         self._settings_shadow = None
@@ -242,79 +228,9 @@ class SettingsMixin:
             shadow.destroy()
         if win is not None:
             try:
-                win.grab_release()
-            except Exception:
-                pass
-            try:
                 win.destroy()
             except Exception:
                 pass
-
-    def on_settings_click(self, event):
-        """点到设置窗口外面: 主界面不响应, 让设置窗口抖一下提示一下
-
-        :param event: 鼠标点击事件(坐标用屏幕坐标判断点在不在设置窗口里)
-        """
-        win = self.settings_win
-        if win is None:
-            return
-        try:
-            left = win.winfo_rootx()
-            top = win.winfo_rooty()
-            right = left + win.winfo_width()
-            bottom = top + win.winfo_height()
-            inside = left <= event.x_root < right and top <= event.y_root < bottom
-        except Exception:
-            inside = True
-        if not inside:
-            self.pulse_settings()
-
-    def on_main_click(self, event):
-        """设置开着时点到主界面: 主界面不操作, 设置窗口闪一下
-
-        :param event: 主窗口上的点击事件
-        """
-        if self.settings_win is not None:
-            self.pulse_settings()
-
-    def pulse_settings(self):
-        """设置开着时点到主界面: 设置窗口轻轻左右碰一下
-
-        只挪 2~3px、一百多毫秒就回原位, 不换色不闪标题栏, 像轻轻碰了一下。
-        """
-        win = self.settings_win
-        if win is None:
-            return
-        if getattr(self, "_settings_pulse_job", None) is not None:
-            return
-        try:
-            win.deiconify()
-            win.lift()
-            win.focus_force()
-        except Exception:
-            pass
-        try:
-            start_x, start_y = win.winfo_x(), win.winfo_y()
-        except Exception:
-            return
-        steps = [3, -3, 2, -2, 0]
-
-        def step():
-            if self.settings_win is not win:
-                self._settings_pulse_job = None
-                return
-            dx = steps.pop(0)
-            try:
-                win.geometry("+{}+{}".format(start_x + dx, start_y))
-            except Exception:
-                self._settings_pulse_job = None
-                return
-            if steps:
-                self._settings_pulse_job = win.after(24, step)
-            else:
-                self._settings_pulse_job = None
-
-        self._settings_pulse_job = win.after(0, step)
 
     def settings_state(self):
         """记下设置窗口的位置和滚动位置, 重建界面后原样恢复"""
