@@ -29,6 +29,14 @@ export type State = {
   conf: Record<string, unknown>;
   palette: Palette;
   themes: Array<{ key: string; name: string; kind: string }>;
+  theme_swatches: Array<{
+    key: string;
+    name: string;
+    kind: string;
+    bg: string;
+    accent: string;
+    bars?: string;
+  }>;
   list_colors: string[];
   hidden_count: number;
   deleted_count: number;
@@ -48,6 +56,10 @@ declare global {
       quit: () => Promise<void>;
       setFolded: (value: boolean) => Promise<void>;
       onFolded: (callback: (value: boolean) => void) => void;
+      openSettings: () => Promise<void>;
+      closeWindow: () => Promise<void>;
+      onStateChanged: (callback: (state: State) => void) => void;
+      openExternal: (url: string) => Promise<void>;
       getPlatform: () => string;
     };
   }

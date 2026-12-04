@@ -6,13 +6,8 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import { invoke, loadState } from "./api";
-import type { Item, ListInfo, Palette, State } from "./types";
-
-const PALETTE_KEYS = [
-  "bg", "bg_alt", "head", "border", "group_bg", "hover", "fg", "fg_dim",
-  "fg_faint", "accent", "done", "group", "sel", "tab_done",
-  "head_bg", "foot_bg", "head_fg", "head_dim", "head_faint",
-];
+import { applyPalette } from "./palette";
+import type { Item, ListInfo, State } from "./types";
 
 type MenuItem = {
   label?: string;
@@ -33,16 +28,6 @@ type Group = {
   items: Item[];
   children: Group[];
 };
-
-function applyPalette(palette: Palette) {
-  const root = document.documentElement;
-  for (const key of PALETTE_KEYS) {
-    const value = palette[key];
-    if (typeof value === "string") {
-      root.style.setProperty(`--${key.replace(/_/g, "-")}`, value);
-    }
-  }
-}
 
 function currentList(state: State): ListInfo {
   return state.lists.find((l) => l.id === state.current) || state.lists[0];
@@ -322,6 +307,10 @@ export default function App() {
     };
     boot();
     window.todoApi?.onFolded((value) => setFolded(value));
+    window.todoApi?.onStateChanged((next) => {
+      setState(next);
+      applyPalette(next.palette);
+    });
     return () => {
       alive = false;
       window.clearTimeout(timer);
@@ -490,7 +479,7 @@ export default function App() {
     if (!state) return;
     const conf = state.conf;
     openMenu(event.clientX, event.clientY, [
-      { label: "设置…", action: () => showToast("设置窗口下一步接入") },
+      { label: "设置…", action: () => window.todoApi?.openSettings() },
       { separator: true },
       { label: "清单管理…", action: () => showToast("清单管理窗口下一步接入") },
       { label: "隐藏", action: () => window.todoApi?.hide() },
@@ -754,7 +743,7 @@ export default function App() {
             <button
               className="gear no-drag"
               title="设置"
-              onClick={() => showToast("设置窗口下一步接入")}
+              onClick={() => window.todoApi?.openSettings()}
             >
               ⚙
             </button>

@@ -9,5 +9,9 @@ contextBridge.exposeInMainWorld("todoApi", {
   setTopmost: (value) => ipcRenderer.invoke("window:topmost", value),
   setFolded: (value) => ipcRenderer.invoke("window:folded", value),
   onFolded: (callback) => ipcRenderer.on("folded-changed", (_event, value) => callback(value)),
+  openSettings: () => ipcRenderer.invoke("window:open-settings"),
+  closeWindow: () => ipcRenderer.invoke("window:close"),
+  onStateChanged: (callback) => ipcRenderer.on("state-changed", (_event, state) => callback(state)),
+  openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
   getPlatform: () => process.platform,
 });

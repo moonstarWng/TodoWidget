@@ -375,6 +375,47 @@ class WebBackend:
                             "name": spec.get("name") or key, "kind": "gradient"})
         return choices
 
+    def theme_swatches(self):
+        """设置窗口配色格子用的轻量色块（不加载皮肤大图）"""
+        out = []
+        for key, label in THEME_NAMES:
+            theme = THEMES.get(key) or {}
+            out.append({
+                "key": key, "name": label, "kind": "builtin",
+                "bg": theme.get("bg") or "#17181d",
+                "accent": theme.get("accent") or "#5b9cff",
+                "bars": (theme.get("bars_color") or "") if theme.get("bars_split") else "",
+            })
+        for theme in self.custom_themes():
+            bg = theme.get("bg") or "#17181d"
+            mode = theme.get("mode") or ("image" if theme.get("image") else "solid")
+            if mode == "gradient":
+                bg = mix_color(theme.get("grad_start") or bg,
+                               theme.get("grad_end") or bg, 0.5)
+            bars = ""
+            if theme.get("header_split") or theme.get("footer_split"):
+                bars = theme.get("header_color") or ""
+            if "bars_split" in theme and theme.get("bars_split"):
+                bars = theme.get("bars_color") or bars
+            out.append({
+                "key": "custom:" + str(theme.get("id")),
+                "name": theme.get("name") or "自定义",
+                "kind": "custom",
+                "bg": bg,
+                "accent": theme.get("accent") or "#5b9cff",
+                "bars": bars,
+            })
+        for key, spec in GRADIENTS.items():
+            out.append({
+                "key": "gradient:" + key,
+                "name": spec.get("name") or key,
+                "kind": "gradient",
+                "bg": spec.get("start") or "#17181d",
+                "accent": spec.get("accent") or "#5b9cff",
+                "bars": "",
+            })
+        return out
+
     # ---------------- 快照 ----------------
     def state(self):
         """当前清单、任务树、计数、配色、配置，一次给前端"""
@@ -402,6 +443,7 @@ class WebBackend:
             "conf": self.conf,
             "palette": self.palette(),
             "themes": self.theme_choices(),
+            "theme_swatches": self.theme_swatches(),
             "list_colors": list(LIST_COLORS),
             "hidden_count": len(self.store.hidden_lists()),
             "deleted_count": len(self.store.deleted_lists()),

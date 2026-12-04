@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen } = require("electron");
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -11,6 +11,7 @@ const DEFAULT_W = 275;
 const DEFAULT_H = 473;
 
 let mainWindow = null;
+let settingsWindow = null;
 let tray = null;
 let rpc = null;
 let quitting = false;
@@ -328,6 +329,78 @@ function createWindow(state) {
   });
 }
 
+function openSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show();
+    settingsWindow.focus();
+    return;
+  }
+  const width = 560 + SHADOW_MARGIN * 2;
+  const height = 500 + SHADOW_MARGIN * 2;
+  let x;
+  let y;
+  if (mainWindow) {
+    const b = mainWindow.getBounds();
+    x = Math.round(b.x + b.width / 2 - width / 2);
+    y = Math.round(b.y + b.height / 2 - height / 2);
+  } else {
+    const area = screen.getPrimaryDisplay().workArea;
+    x = Math.round(area.x + (area.width - width) / 2);
+    y = Math.round(area.y + (area.height - height) / 2);
+  }
+  const area = screen.getDisplayNearestPoint({ x, y }).workArea;
+  x = Math.max(area.x + 8, Math.min(x, area.x + area.width - width - 8));
+  y = Math.max(area.y + 8, Math.min(y, area.y + area.height - height - 8));
+  settingsWindow = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    parent: mainWindow || undefined,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: true,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  settingsWindow.setMenuBarVisibility(false);
+  settingsWindow.setMenu(null);
+  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    settingsWindow.loadURL(devUrl + "#settings").catch((err) =>
+      log("load settings failed:", err.message));
+  } else {
+    settingsWindow.loadFile(index, { hash: "settings" }).catch((err) =>
+      log("load settings failed:", err.message));
+  }
+  settingsWindow.once("ready-to-show", () => {
+    if (settingsWindow) settingsWindow.show();
+  });
+  settingsWindow.on("closed", () => {
+    settingsWindow = null;
+  });
+}
+
+function broadcastState(sender, result) {
+  if (!result || !Array.isArray(result.lists)) return;
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed() || win.webContents === sender) continue;
+    win.webContents.send("state-changed", result);
+  }
+}
+
 async function start() {
   rpc = new RpcClient(backendSpec());
   rpc.start();
@@ -348,40 +421,78 @@ async function start() {
   log("backend ready, lists:", state.lists.length, "version:", state.version);
   createWindow(state);
   createTray();
+  if (process.env.TODO_OPEN_SETTINGS === "1") {
+    setTimeout(openSettingsWindow, 800);
+  }
 }
 
-ipcMain.handle("rpc", async (_event, method, ...args) => {
+const READ_ONLY = new Set(["bootstrap", "state", "ping", "get_note"]);
+
+ipcMain.handle("rpc", async (event, method, ...args) => {
   try {
-    return await rpc.call(method, args, method === "bootstrap" ? 60000 : 30000);
+    const result = await rpc.call(method, args,
+      method === "bootstrap" ? 60000 : 30000);
+    if (!READ_ONLY.has(method)) broadcastState(event.sender, result);
+    return result;
   } catch (err) {
     log("rpc failed:", method, err.message);
     throw new Error(err.message);
   }
 });
 
-ipcMain.handle("window:resize", (_event, width, height) => {
-  if (!mainWindow) return;
-  const outerWidth = Math.max(MIN_CONTENT_W + SHADOW_MARGIN * 2, Math.round(width));
-  const outerHeight = Math.max(MIN_CONTENT_H + SHADOW_MARGIN * 2, Math.round(height));
-  mainWindow.setBounds({ width: outerWidth, height: outerHeight });
+function windowOf(event) {
+  return BrowserWindow.fromWebContents(event.sender);
+}
+
+ipcMain.handle("window:resize", (event, width, height) => {
+  const win = windowOf(event);
+  if (!win) return;
+  const isSettings = win === settingsWindow;
+  const minWidth = (isSettings ? 400 : MIN_CONTENT_W) + SHADOW_MARGIN * 2;
+  const minHeight = (isSettings ? 300 : MIN_CONTENT_H) + SHADOW_MARGIN * 2;
+  win.setBounds({
+    width: Math.max(minWidth, Math.round(width)),
+    height: Math.max(minHeight, Math.round(height)),
+  });
 });
 
-ipcMain.handle("window:minimize", () => {
-  if (mainWindow) mainWindow.minimize();
+ipcMain.handle("window:minimize", (event) => {
+  const win = windowOf(event);
+  if (win) win.minimize();
 });
 
-ipcMain.handle("window:hide", () => {
-  if (mainWindow) mainWindow.hide();
+ipcMain.handle("window:hide", (event) => {
+  const win = windowOf(event);
+  if (!win) return;
+  win.hide();
+  if (win === mainWindow && settingsWindow) settingsWindow.hide();
+});
+
+ipcMain.handle("window:close", (event) => {
+  const win = windowOf(event);
+  if (win) win.close();
+});
+
+ipcMain.handle("window:open-settings", () => {
+  openSettingsWindow();
 });
 
 ipcMain.handle("window:quit", quitApp);
 
-ipcMain.handle("window:topmost", (_event, value) => {
-  if (mainWindow) mainWindow.setAlwaysOnTop(Boolean(value));
+ipcMain.handle("window:topmost", (event, value) => {
+  const win = windowOf(event);
+  if (win) win.setAlwaysOnTop(Boolean(value));
 });
 
-ipcMain.handle("window:folded", (_event, value) => {
-  applyFolded(value);
+ipcMain.handle("window:folded", (event, value) => {
+  const win = windowOf(event);
+  if (win === mainWindow) applyFolded(value);
+});
+
+ipcMain.handle("app:open-external", (_event, url) => {
+  const text = String(url || "");
+  if (!/^https?:\/\//i.test(text)) return;
+  shell.openExternal(text).catch((err) => log("open external failed:", err.message));
 });
 
 const gotLock = app.requestSingleInstanceLock();
