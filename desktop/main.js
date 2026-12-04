@@ -856,6 +856,7 @@ function openImageViewer(relPath) {
 
 async function start() {
   const portable = process.env.PORTABLE_EXECUTABLE_FILE || "";
+  log("portable exe:", portable || "(none)");
   if (portable) {
     try {
       const old = portable + ".old";
@@ -1096,10 +1097,18 @@ ipcMain.handle("app:info", () => ({
   version: app.getVersion(),
 }));
 
+/**
+ * 开机自启要指到「用户双击的那个 exe」：便携版每次运行都解压到临时目录，
+ * 用 process.execPath 会随临时目录失效，所以优先用 PORTABLE_EXECUTABLE_FILE。
+ */
+function autostartPath() {
+  return process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+}
+
 ipcMain.handle("app:autostart-get", () => {
   if (!app.isPackaged) return false;
   try {
-    return Boolean(app.getLoginItemSettings().openAtLogin);
+    return Boolean(app.getLoginItemSettings({ path: autostartPath() }).openAtLogin);
   } catch (err) {
     log("autostart read failed:", err.message);
     return false;
@@ -1109,8 +1118,9 @@ ipcMain.handle("app:autostart-get", () => {
 ipcMain.handle("app:autostart-set", (_event, value) => {
   if (!app.isPackaged) return false;
   try {
-    app.setLoginItemSettings({ openAtLogin: Boolean(value) });
-    return Boolean(app.getLoginItemSettings().openAtLogin);
+    const path = autostartPath();
+    app.setLoginItemSettings({ openAtLogin: Boolean(value), path });
+    return Boolean(app.getLoginItemSettings({ path }).openAtLogin);
   } catch (err) {
     log("autostart write failed:", err.message);
     return false;
