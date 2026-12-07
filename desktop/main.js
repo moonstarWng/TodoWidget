@@ -200,6 +200,7 @@ let appHidden = false;
 const pendingActivations = new Map();
 const uiStarted = new Map();
 const uiReadySeen = new Set();
+const prewarmTimers = new Map();
 let imageViewer = null;
 let themeEditorWindow = null;
 let themeEditorPayload = null;
@@ -446,6 +447,9 @@ function showWindow() {
   mainWindow.focus();
   raiseTopmost(mainWindow);
   scheduleWarmNote(800);
+  schedulePrewarm("settings", 1600);
+  schedulePrewarm("manager", 2400);
+  schedulePrewarm("theme", 3400);
 }
 
 function quitApp() {
@@ -551,15 +555,42 @@ function createWindow(state) {
   });
 }
 
-function openSettingsWindow() {
+/**
+ * 延迟预热一个隐藏的弹窗（打开时直接 show，不用等渲染进程启动）
+ * @param {string} name settings / manager / theme
+ * @param {number} delay 延迟毫秒
+ */
+function schedulePrewarm(name, delay) {
+  clearTimeout(prewarmTimers.get(name));
+  prewarmTimers.set(name, setTimeout(() => {
+    if (quitting || appHidden) return;
+    if (name === "settings" && !settingsWindow) openSettingsWindow(false);
+    else if (name === "manager" && !managerWindow) openManagerWindow(false);
+    else if (name === "theme" && !themeEditorWindow) openThemeEditorWindow(null, false);
+  }, delay));
+}
+
+/**
+ * 打开设置窗口
+ * @param {boolean} visible false 时只预热，不显示
+ */
+function openSettingsWindow(visible = true) {
   if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (!visible) return;
+    const shownAt = Date.now();
+    const topmost = Boolean(mainWindow && mainWindow.__conf ? mainWindow.__conf.topmost : true);
+    settingsWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
     settingsWindow.show();
     settingsWindow.focus();
+    if (topmost) settingsWindow.moveTop();
+    log("settings shown (warm):", Date.now() - shownAt, "ms");
     return;
   }
   const startedAt = Date.now();
-  uiStarted.set("settings", startedAt);
-  uiReadySeen.delete("settings");
+  if (visible) {
+    uiStarted.set("settings", startedAt);
+    uiReadySeen.delete("settings");
+  }
   const width = 560 + SHADOW_MARGIN * 2;
   const height = 500 + SHADOW_MARGIN * 2;
   // 设置窗口摆在屏幕中间（主窗口所在那块屏），不跟着主窗口位置走
@@ -599,7 +630,7 @@ function openSettingsWindow() {
   });
   const index = path.join(__dirname, "dist-renderer", "index.html");
   const devUrl = process.env.VITE_DEV_SERVER_URL;
-  const settingsHash = process.env.TODO_SETTINGS_EDITOR === "1"
+  const settingsHash = process.env.TODO_SETTINGS_EDITOR === "1" && visible
     ? "settings?editor=1" : "settings";
   if (devUrl) {
     settingsWindow.loadURL(devUrl + "#" + settingsHash).catch((err) =>
@@ -612,14 +643,19 @@ function openSettingsWindow() {
     if (settingsWindow) {
       const topmost = Boolean(mainWindow && mainWindow.__conf ? mainWindow.__conf.topmost : true);
       settingsWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
-      settingsWindow.show();
-      if (topmost) settingsWindow.moveTop();
-      log("settings shown:", Date.now() - startedAt, "ms");
+      if (visible) {
+        settingsWindow.show();
+        if (topmost) settingsWindow.moveTop();
+        log("settings shown:", Date.now() - startedAt, "ms");
+      } else {
+        log("settings prewarmed:", Date.now() - startedAt, "ms");
+      }
     }
   });
   settingsWindow.on("closed", () => {
     settingsWindow = null;
     closeThemeEditorWindow();
+    schedulePrewarm("settings", 1000);
   });
 }
 
@@ -636,15 +672,33 @@ function closeThemeEditorWindow() {
 /**
  * 打开配色编辑器：单独一个窗口，摆到设置窗口所在的屏幕上
  * @param {object} payload {theme: 已有配色或 null}
+ * @param {boolean} visible false 时只预热，不显示
  */
-function openThemeEditorWindow(payload) {
+function openThemeEditorWindow(payload, visible = true) {
   themeEditorPayload = payload || { theme: null };
-  uiStarted.set("theme", Date.now());
-  uiReadySeen.delete("theme");
+  if (visible) {
+    uiStarted.set("theme", Date.now());
+    uiReadySeen.delete("theme");
+  }
   if (themeEditorWindow && !themeEditorWindow.isDestroyed()) {
-    themeEditorWindow.webContents.send("theme:payload", themeEditorPayload);
+    if (!visible) return;
+    const shownAt = Date.now();
+    const sendPayload = () => {
+      if (themeEditorWindow && !themeEditorWindow.isDestroyed()) {
+        themeEditorWindow.webContents.send("theme:payload", themeEditorPayload);
+      }
+    };
+    if (themeEditorWindow.webContents.isLoading()) {
+      themeEditorWindow.webContents.once("did-finish-load", sendPayload);
+    } else {
+      sendPayload();
+    }
+    const topmost = Boolean(mainWindow && mainWindow.__conf ? mainWindow.__conf.topmost : true);
+    themeEditorWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
     themeEditorWindow.show();
     themeEditorWindow.focus();
+    if (topmost) themeEditorWindow.moveTop();
+    log("theme shown (warm):", Date.now() - shownAt, "ms");
     return;
   }
   const width = 710 + SHADOW_MARGIN * 2;
@@ -691,12 +745,15 @@ function openThemeEditorWindow(payload) {
     if (themeEditorWindow) {
       const topmost = Boolean(mainWindow && mainWindow.__conf ? mainWindow.__conf.topmost : true);
       themeEditorWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
-      themeEditorWindow.show();
-      if (topmost) themeEditorWindow.moveTop();
+      if (visible) {
+        themeEditorWindow.show();
+        if (topmost) themeEditorWindow.moveTop();
+      }
     }
   });
   themeEditorWindow.on("closed", () => {
     themeEditorWindow = null;
+    schedulePrewarm("theme", 1200);
   });
 }
 
@@ -737,14 +794,26 @@ function centeredOn(area, width, height) {
   };
 }
 
-function openManagerWindow() {
+/**
+ * 打开清单管理窗口
+ * @param {boolean} visible false 时只预热，不显示
+ */
+function openManagerWindow(visible = true) {
   if (managerWindow && !managerWindow.isDestroyed()) {
+    if (!visible) return;
+    const shownAt = Date.now();
+    const topmost = Boolean(mainWindow && mainWindow.__conf ? mainWindow.__conf.topmost : true);
+    managerWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
     managerWindow.show();
     managerWindow.focus();
+    if (topmost) managerWindow.moveTop();
+    log("manager shown (warm):", Date.now() - shownAt, "ms");
     return;
   }
-  uiStarted.set("manager", Date.now());
-  uiReadySeen.delete("manager");
+  if (visible) {
+    uiStarted.set("manager", Date.now());
+    uiReadySeen.delete("manager");
+  }
   const width = 480 + SHADOW_MARGIN * 2;
   const height = 400 + SHADOW_MARGIN * 2;
   const { x, y } = centeredOn(workAreaFor(mainWindow), width, height);
@@ -786,12 +855,15 @@ function openManagerWindow() {
     if (managerWindow) {
       const topmost = Boolean(mainWindow && mainWindow.__conf ? mainWindow.__conf.topmost : true);
       managerWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
-      managerWindow.show();
-      if (topmost) managerWindow.moveTop();
+      if (visible) {
+        managerWindow.show();
+        if (topmost) managerWindow.moveTop();
+      }
     }
   });
   managerWindow.on("closed", () => {
     managerWindow = null;
+    schedulePrewarm("manager", 1000);
   });
 }
 
@@ -1183,6 +1255,10 @@ async function start() {
   createWindow(state);
   createTray();
   scheduleWarmNote(1200);
+  // 设置/清单管理/配色编辑器也提前建好隐藏窗口，打开时直接显示
+  schedulePrewarm("settings", 2200);
+  schedulePrewarm("manager", 3600);
+  schedulePrewarm("theme", 5200);
   if (process.env.TODO_OPEN_SETTINGS === "1") {
     setTimeout(openSettingsWindow, 800);
   }
