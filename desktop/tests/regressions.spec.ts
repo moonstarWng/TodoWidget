@@ -671,3 +671,36 @@ test("液态玻璃配色有渐变光斑和磨砂膜", async () => {
     await closeApp(h);
   }
 });
+
+test("透明液态玻璃和几个玻璃配色都在，窗口是半透明的", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.evaluate(async () => (window as any).todoApi.openSettings());
+    const settings = await waitForWindow(h.app, "#settings");
+    await settings.waitForSelector(".settings-frame");
+    const state = await getState(h.page);
+    const names = (state.theme_swatches as any[])
+      .filter((item) => String(item.name).startsWith("玻璃") || item.name === "透明玻璃")
+      .map((item) => item.name);
+    expect(names).toEqual(expect.arrayContaining(["透明玻璃", "玻璃·冰蓝", "玻璃·薄荷", "玻璃·玫瑰", "玻璃·晚霞", "玻璃·夜蓝"]));
+
+    await settings.locator('.theme-cell[title^="透明玻璃"]').click();
+    await expect
+      .poll(async () => (await getState(h.page)).conf.theme)
+      .toBe("gradient:glass_clear");
+    const info = await h.page.evaluate(() => {
+      const frame = document.querySelector(".frame") as HTMLElement;
+      const layer = document.querySelector(".skin-layer") as HTMLElement;
+      return {
+        frameBg: getComputedStyle(frame).backgroundColor,
+        frameClass: frame.className,
+        image: getComputedStyle(layer).backgroundImage,
+      };
+    });
+    expect(info.frameClass).toContain("glass-clear");
+    expect(info.frameBg).toBe("rgba(0, 0, 0, 0)");
+    expect(info.image).toContain("rgba(");
+  } finally {
+    await closeApp(h);
+  }
+});

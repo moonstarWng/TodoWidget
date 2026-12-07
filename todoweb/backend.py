@@ -183,6 +183,8 @@ class WebBackend:
                     "alpha": float(grad.get("alpha") or 0.0),
                     "accent": grad.get("accent"), "fg": grad.get("fg"),
                     "glass": bool(grad.get("glass")),
+                    "clear": bool(grad.get("clear")),
+                    "tint": float(grad.get("tint") or 0.55),
                     "scrim": grad.get("scrim") or "off"}
         custom = self.custom_theme()
         if custom is None:
@@ -386,6 +388,8 @@ class WebBackend:
             data.update(start=skin.get("start"), end=skin.get("end"),
                         angle=skin.get("angle") or "vertical",
                         glass=bool(skin.get("glass")),
+                        clear=bool(skin.get("clear")),
+                        tint=float(skin.get("tint") or 0.55),
                         scrim=skin.get("scrim") or "off")
         else:
             custom = skin.get("custom") or {}
@@ -443,7 +447,8 @@ class WebBackend:
                 "key": "gradient:" + key,
                 "name": spec.get("name") or key,
                 "kind": "gradient",
-                "bg": spec.get("start") or "#17181d",
+                "bg": "linear-gradient(135deg, {}, {})".format(
+                    spec.get("start") or "#17181d", spec.get("end") or "#2a2a40"),
                 "accent": spec.get("accent") or "#5b9cff",
                 "bars": "",
             })

@@ -32,6 +32,8 @@ export type Skin = {
   offset?: number[];
   scrim?: string;
   glass?: boolean;
+  clear?: boolean;
+  tint?: number;
 };
 
 export type UpdateStatus = {

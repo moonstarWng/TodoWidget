@@ -139,6 +139,21 @@ function cssGradientAngle(angle?: string) {
   return "180deg";
 }
 
+/**
+ * #rrggbb -> rgba(r,g,b,a)，透明的液态玻璃要用带 alpha 的颜色
+ * @param hex 颜色
+ * @param alpha 透明度 0~1
+ */
+function hexToRgba(hex: string, alpha: number): string {
+  const text = String(hex || "").replace("#", "");
+  const full = text.length === 3 ? text.split("").map((c) => c + c).join("") : text;
+  const value = Number.parseInt(full.slice(0, 6) || "000000", 16);
+  const r = (value >> 16) & 255;
+  const g = (value >> 8) & 255;
+  const b = value & 255;
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
+}
+
 type RowProps = {
   item: Item;
   depth: number;
@@ -923,14 +938,17 @@ export default function App() {
     const start = String(skin.start || "#17181d");
     const end = String(skin.end || "#2a2a40");
     if (skin.glass) {
+      const tint = Math.max(0.15, Math.min(0.9, Number(skin.tint) || 0.55));
+      const light = skin.clear ? hexToRgba(start, tint) : start;
+      const dark = skin.clear ? hexToRgba(end, tint) : end;
       // 液态玻璃: 底色渐变上再叠几团高光/色斑, 配合磨砂膜有玻璃感
       skinStyle = {
         backgroundImage:
-          `radial-gradient(circle at 14% 16%, rgba(120,190,255,.55) 0%, rgba(120,190,255,0) 44%),`
-          + ` radial-gradient(circle at 86% 12%, rgba(196,151,255,.5) 0%, rgba(196,151,255,0) 46%),`
-          + ` radial-gradient(circle at 68% 92%, rgba(134,239,172,.38) 0%, rgba(134,239,172,0) 50%),`
-          + ` radial-gradient(circle at 24% 78%, rgba(255,255,255,.6) 0%, rgba(255,255,255,0) 38%),`
-          + ` linear-gradient(${cssGradientAngle(skin.angle)}, ${start}, ${end})`,
+          `radial-gradient(circle at 14% 16%, rgba(255,255,255,${skin.clear ? 0.5 : 0.85}) 0%, rgba(255,255,255,0) 44%),`
+          + ` radial-gradient(circle at 86% 12%, rgba(196,151,255,${skin.clear ? 0.32 : 0.5}) 0%, rgba(196,151,255,0) 46%),`
+          + ` radial-gradient(circle at 68% 92%, rgba(134,239,172,${skin.clear ? 0.24 : 0.38}) 0%, rgba(134,239,172,0) 50%),`
+          + ` radial-gradient(circle at 24% 78%, rgba(120,190,255,${skin.clear ? 0.3 : 0.55}) 0%, rgba(120,190,255,0) 38%),`
+          + ` linear-gradient(${cssGradientAngle(skin.angle)}, ${light}, ${dark})`,
       };
     } else {
       skinStyle = {
@@ -941,6 +959,7 @@ export default function App() {
   const frameClasses = ["frame"];
   if (folded) frameClasses.push("folded");
   if (skinStyle) frameClasses.push("skin-on");
+  if (skin && skin.clear) frameClasses.push("glass-clear");
   if (palette.bars_split) frameClasses.push("bars-split");
 
   const pendingNodes: JSX.Element[] = [];
@@ -965,7 +984,7 @@ export default function App() {
     >
       {skinStyle ? <div className="skin-layer" style={skinStyle} /> : null}
       {skinStyle ? (
-        <div className={`skin-scrim${skin?.scrim === "off" ? " off" : ""}${skin?.glass ? " glass" : ""}`} />
+        <div className={`skin-scrim${skin?.scrim === "off" ? " off" : ""}${skin?.clear ? " clear" : skin?.glass ? " glass" : ""}`} />
       ) : null}
       <div
         className="titlebar drag"
