@@ -57,3 +57,12 @@ Tk 的 bindtags 里带顶层窗口路径：`子控件 <Configure>/<Map>/<Unmap>`
 改完 → `py -3 -m PyInstaller --noconfirm 待办清单.spec` → 停掉旧进程 →
 覆盖 `待办清单.exe` → 启动 → 提交（`version.py` + `version.txt` 一起 bump）。
 自检用例在 `todowidget/selftest.py`，每个新 BUG 补一条；用户没说要跑就别跑。
+
+## 8. 改完直接启动（用户明确要求）
+
+- Electron 版（`desktop/`）每次改完、打包完，**直接启动给用户看**，不用再问。
+- 正式 Tk 版（`D:\Code\3Part\TodoWidget_main\待办清单.exe`）在跑的时候，不要拿同一个库去开：
+  把 `%APPDATA%\TodoWidget` 整个复制到 `%TEMP%\todo_electron_preview\data`，用
+  `TODO_DB` / `TODO_CONF` / `TODO_DATA_DIR` 指过去，再带独立 `--user-data-dir` 启动
+  `desktop\release\待办清单-<版本>.exe`。
+- 正式版没在跑时，才可以直接用正式数据启动。
