@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("todoApi", {
   getSnapshot: () => ipcRenderer.invoke("state:snapshot"),
   getNoteActivation: () => ipcRenderer.invoke("note:activation"),
   onNoteActivate: (callback) => ipcRenderer.on("note:activate", (_event, payload) => callback(payload)),
+  notifyReady: (name) => ipcRenderer.send("ui:ready", name),
   onThemePayload: (callback) => ipcRenderer.on("theme:payload", (_event, payload) => callback(payload)),
   openManager: () => ipcRenderer.invoke("window:open-manager"),
   openNote: (itemId) => ipcRenderer.invoke("window:open-note", itemId),

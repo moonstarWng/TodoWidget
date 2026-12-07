@@ -198,6 +198,8 @@ let warmNoteWindow = null;
 let warmNoteTimer = null;
 let appHidden = false;
 const pendingActivations = new Map();
+const uiStarted = new Map();
+const uiReadySeen = new Set();
 let imageViewer = null;
 let themeEditorWindow = null;
 let themeEditorPayload = null;
@@ -555,6 +557,9 @@ function openSettingsWindow() {
     settingsWindow.focus();
     return;
   }
+  const startedAt = Date.now();
+  uiStarted.set("settings", startedAt);
+  uiReadySeen.delete("settings");
   const width = 560 + SHADOW_MARGIN * 2;
   const height = 500 + SHADOW_MARGIN * 2;
   // 设置窗口摆在屏幕中间（主窗口所在那块屏），不跟着主窗口位置走
@@ -585,6 +590,13 @@ function openSettingsWindow() {
   });
   settingsWindow.setMenuBarVisibility(false);
   settingsWindow.setMenu(null);
+  log("settings window created:", Date.now() - startedAt, "ms");
+  settingsWindow.webContents.on("dom-ready", () => {
+    log("settings dom-ready:", Date.now() - startedAt, "ms");
+  });
+  settingsWindow.webContents.on("did-finish-load", () => {
+    log("settings did-finish-load:", Date.now() - startedAt, "ms");
+  });
   const index = path.join(__dirname, "dist-renderer", "index.html");
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   const settingsHash = process.env.TODO_SETTINGS_EDITOR === "1"
@@ -602,6 +614,7 @@ function openSettingsWindow() {
       settingsWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
       settingsWindow.show();
       if (topmost) settingsWindow.moveTop();
+      log("settings shown:", Date.now() - startedAt, "ms");
     }
   });
   settingsWindow.on("closed", () => {
@@ -626,6 +639,8 @@ function closeThemeEditorWindow() {
  */
 function openThemeEditorWindow(payload) {
   themeEditorPayload = payload || { theme: null };
+  uiStarted.set("theme", Date.now());
+  uiReadySeen.delete("theme");
   if (themeEditorWindow && !themeEditorWindow.isDestroyed()) {
     themeEditorWindow.webContents.send("theme:payload", themeEditorPayload);
     themeEditorWindow.show();
@@ -728,6 +743,8 @@ function openManagerWindow() {
     managerWindow.focus();
     return;
   }
+  uiStarted.set("manager", Date.now());
+  uiReadySeen.delete("manager");
   const width = 480 + SHADOW_MARGIN * 2;
   const height = 400 + SHADOW_MARGIN * 2;
   const { x, y } = centeredOn(workAreaFor(mainWindow), width, height);
@@ -915,6 +932,8 @@ function scheduleWarmNote(delay = 800) {
 
 function openNoteWindow(itemId) {
   const openedAt = Date.now();
+  uiStarted.set("note", openedAt);
+  uiReadySeen.delete("note");
   const existing = noteWindows.get(itemId);
   if (existing && !existing.isDestroyed()) {
     existing.show();
@@ -1352,6 +1371,15 @@ ipcMain.handle("note:activation", (event) => {
   const payload = pendingActivations.get(event.sender.id) || null;
   pendingActivations.delete(event.sender.id);
   return payload;
+});
+
+ipcMain.on("ui:ready", (_event, name) => {
+  const key = String(name || "");
+  if (!key || uiReadySeen.has(key)) return;
+  const started = uiStarted.get(key);
+  if (!started) return;
+  uiReadySeen.add(key);
+  log("ui ready:", key, Date.now() - started, "ms");
 });
 
 ipcMain.handle("state:snapshot", () => cachedState);

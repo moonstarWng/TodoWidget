@@ -17,3 +17,15 @@ export async function loadState(): Promise<State> {
   }
   return invoke<State>("bootstrap");
 }
+
+/**
+ * 内容画完第一帧后告诉主进程（用来量弹窗真正可用的耗时）
+ * @param name 窗口类型
+ */
+export function notifyReady(name: string) {
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      window.todoApi?.notifyReady(name);
+    });
+  });
+}

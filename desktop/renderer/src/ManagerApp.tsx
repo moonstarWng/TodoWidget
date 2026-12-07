@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke, loadState } from "./api";
+import { invoke, loadState, notifyReady } from "./api";
 import { applyPalette } from "./palette";
 import type { State } from "./types";
 import "./manager.css";
@@ -25,6 +25,14 @@ export default function ManagerApp() {
   const [batchMode, setBatchMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const readyRef = useRef(false);
+
+  useEffect(() => {
+    if (state && !readyRef.current) {
+      readyRef.current = true;
+      notifyReady("manager");
+    }
+  }, [state]);
 
   useEffect(() => {
     let alive = true;

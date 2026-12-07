@@ -90,6 +90,7 @@ declare global {
       getSnapshot: () => Promise<State | null>;
       getNoteActivation: () => Promise<{ id: string; preview?: boolean } | null>;
       onNoteActivate: (callback: (payload: { id: string; preview?: boolean }) => void) => void;
+      notifyReady: (name: string) => void;
       onThemePayload: (callback: (payload: { theme: Record<string, any> | null }) => void) => void;
       openManager: () => Promise<void>;
       openNote: (itemId: string) => Promise<void>;

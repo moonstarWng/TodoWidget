@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { invoke, loadState } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { invoke, loadState, notifyReady } from "./api";
 import { applyPalette } from "./palette";
 import type { State, UpdateStatus } from "./types";
 import "./settings.css";
@@ -332,6 +332,14 @@ export default function SettingsApp() {
   const [tab, setTab] = useState("look");
   const [error, setError] = useState("");
   const [resetConfirm, setResetConfirm] = useState(false);
+  const readyRef = useRef(false);
+
+  useEffect(() => {
+    if (state && !readyRef.current) {
+      readyRef.current = true;
+      notifyReady("settings");
+    }
+  }, [state]);
 
   useEffect(() => {
     let alive = true;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ClipboardEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
-import { invoke } from "./api";
+import { invoke, notifyReady } from "./api";
 import type { Item, State } from "./types";
 import "./note.css";
 
@@ -357,6 +357,10 @@ export default function NoteApp() {
       alive = false;
     };
   }, [noteId]);
+
+  useEffect(() => {
+    if (note) notifyReady("note");
+  }, [note]);
 
   async function saveNow() {
     window.clearTimeout(saveTimer.current);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
-import { invoke, loadState } from "./api";
+import { invoke, loadState, notifyReady } from "./api";
 import { applyPalette } from "./palette";
 import type { State } from "./types";
 import "./theme-window.css";
@@ -89,6 +89,14 @@ export default function ThemeApp() {
   const [error, setError] = useState("");
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
+  const readyRef = useRef(false);
+
+  useEffect(() => {
+    if (state && !readyRef.current) {
+      readyRef.current = true;
+      notifyReady("theme");
+    }
+  }, [state]);
 
   useEffect(() => {
     let alive = true;
