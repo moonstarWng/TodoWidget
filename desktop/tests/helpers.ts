@@ -73,6 +73,7 @@ async function openApp(dir: string, seed: Seed): Promise<Harness> {
       TODO_OPEN_NOTE: "",
       TODO_SETTINGS_EDITOR: "0",
       TODO_TEST_UPDATE: "0",
+      TODO_TEST_NO_SHELL: "1",
     },
   });
   const page = await app.firstWindow();

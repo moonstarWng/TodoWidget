@@ -1321,6 +1321,10 @@ ipcMain.handle("window:folded", (event, value, width) => {
 ipcMain.handle("app:open-external", (_event, url) => {
   const text = String(url || "");
   if (!/^https?:\/\//i.test(text)) return;
+  if (process.env.TODO_TEST_NO_SHELL === "1") {
+    log("open external (test):", text);
+    return;
+  }
   shell.openExternal(text).catch((err) => log("open external failed:", err.message));
 });
 

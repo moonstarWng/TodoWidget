@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import fs from "fs";
+import path from "path";
 import {
   closeApp,
   findItemId,
@@ -513,10 +514,89 @@ test("便签编辑态里的超链接也能点", async () => {
     const row = rowByText(h.page, h.seed.noteText);
     await expect(row.locator(".note")).toHaveCount(1);
     const note = await openNote(h, h.seed.noteText);
-    await expect(note.locator(".note-link")).toHaveCount(1);
-    await expect(note.locator(".note-link")).toContainText("example.com");
+    await expect(note.locator(".note-link-hit")).toHaveCount(1);
+    await expect(note.locator(".note-link-hit").first()).toHaveAttribute("title", /example\.com/);
+    await note.locator(".note-link-hit").first().click();
+    expect(note.isClosed()).toBe(false);
+    await expect
+      .poll(() => fs.readFileSync(path.join(h.dir, "profile", "desktop.log"), "utf8"))
+      .toContain("open external (test): https://example.com/demo");
     await note.locator(".note-btn", { hasText: "预览" }).click();
     await expect(note.locator(".note-preview a")).toContainText("example.com");
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("便签可以拖右边和下边改大小", async () => {
+  const h = await launchApp();
+  try {
+    const note = await openNote(h, h.seed.noteText);
+    const win = await h.app.browserWindow(note);
+    const before = await win.evaluate((item) => item.getBounds());
+
+    const rightGrip = await note.locator(".note-grip-e").boundingBox();
+    expect(rightGrip).toBeTruthy();
+    if (!rightGrip) return;
+    await note.mouse.move(rightGrip.x + 2, rightGrip.y + 40);
+    await note.mouse.down();
+    await note.mouse.move(rightGrip.x + 82, rightGrip.y + 40, { steps: 8 });
+    await note.mouse.up();
+    await expect
+      .poll(async () => (await win.evaluate((item) => item.getBounds())).width)
+      .toBeGreaterThan(before.width + 40);
+
+    const widthAfter = (await win.evaluate((item) => item.getBounds())).width;
+    const bottomGrip = await note.locator(".note-grip-s").boundingBox();
+    expect(bottomGrip).toBeTruthy();
+    if (!bottomGrip) return;
+    await note.mouse.move(bottomGrip.x + 40, bottomGrip.y + 2);
+    await note.mouse.down();
+    await note.mouse.move(bottomGrip.x + 40, bottomGrip.y + 72, { steps: 8 });
+    await note.mouse.up();
+    await expect
+      .poll(async () => (await win.evaluate((item) => item.getBounds())).height)
+      .toBeGreaterThan(before.height + 40);
+    const after = await win.evaluate((item) => item.getBounds());
+    expect(after.width).toBeGreaterThanOrEqual(widthAfter - 2);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("便签编辑框里的长链接自动换行", async () => {
+  const h = await launchApp();
+  try {
+    const note = await openNote(h, h.seed.noteText);
+    const area = note.locator(".note-text");
+    await area.fill(`https://example.com/${"verylong".repeat(30)}`);
+    await note.waitForTimeout(400);
+    const metrics = await area.evaluate((el) => ({
+      scroll: (el as HTMLTextAreaElement).scrollWidth,
+      client: (el as HTMLTextAreaElement).clientWidth,
+    }));
+    expect(metrics.scroll).toBeLessThanOrEqual(metrics.client + 1);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("便签回车自动续有序/无序列表", async () => {
+  const h = await launchApp();
+  try {
+    const note = await openNote(h, h.seed.noteText);
+    const area = note.locator(".note-text");
+    await area.fill("1. 第一项");
+    await area.press("End");
+    await area.press("Enter");
+    await expect(area).toHaveValue("1. 第一项\n2. ");
+    await area.press("Enter");
+    await expect(area).toHaveValue("1. 第一项\n");
+
+    await area.fill("- 要点");
+    await area.press("End");
+    await area.press("Enter");
+    await expect(area).toHaveValue("- 要点\n- ");
   } finally {
     await closeApp(h);
   }

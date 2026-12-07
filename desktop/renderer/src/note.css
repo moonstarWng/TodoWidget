@@ -63,37 +63,30 @@
   background: rgba(236, 220, 174, .55);
   overflow-x: auto;
 }
-.note-links {
-  flex: none;
+.note-text-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-top: 1px solid rgba(201, 180, 129, .55);
-  background: rgba(236, 220, 174, .35);
-  overflow-x: auto;
 }
-.note-links::-webkit-scrollbar { height: 5px; }
-.note-links::-webkit-scrollbar-thumb { background: #d3c197; border-radius: 999px; }
-.note-links-label {
-  flex: none;
-  font-size: 10px;
-  color: #857a5f;
-}
-.note-link {
-  flex: none;
-  max-width: 320px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 5px;
-  font-size: 11px;
-  color: #1a56a8;
-  text-decoration: underline;
-  white-space: nowrap;
+.note-text-wrap .note-text { height: 100%; }
+.note-link-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
-.note-link:hover { background: rgba(26, 86, 168, .1); }
+.note-link-hit {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  pointer-events: auto;
+  background: rgba(26, 86, 168, .10);
+  box-shadow: inset 0 -1px 0 rgba(26, 86, 168, .55);
+  cursor: pointer;
+}
+.note-link-hit:hover { background: rgba(26, 86, 168, .2); }
 .note-images::-webkit-scrollbar { height: 5px; }
 .note-images::-webkit-scrollbar-thumb { background: #d3c197; border-radius: 999px; }
 .note-images-label {
@@ -129,6 +122,9 @@
   resize: none;
   background: transparent;
   color: #33302a;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-family: var(--font-family, "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif);
   font-size: 13px;
   line-height: 1.75;
@@ -143,6 +139,8 @@
   font-size: 13px;
   line-height: 1.75;
   color: #33302a;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   user-select: text;
 }
 .note-preview::-webkit-scrollbar, .note-text::-webkit-scrollbar { width: 6px; }
@@ -200,14 +198,35 @@
 }
 .note-status { margin-left: auto; margin-right: 16px; }
 .note-grip {
-  width: 12px;
-  height: 12px;
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 14px;
+  height: 14px;
   cursor: nwse-resize;
-  flex: none;
+  border-bottom-right-radius: 11px;
   background:
     linear-gradient(135deg, transparent 45%, #857a5f 45%, #857a5f 52%, transparent 52%),
     linear-gradient(135deg, transparent 66%, #857a5f 66%, #857a5f 73%, transparent 73%);
 }
+.note-grip-e {
+  position: absolute;
+  right: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 5px;
+  cursor: ew-resize;
+}
+.note-grip-s {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 5px;
+  cursor: ns-resize;
+}
+.note-grip-e:hover,
+.note-grip-s:hover { background: rgba(133, 122, 95, .18); }
 
 .note-error {
   position: absolute;
