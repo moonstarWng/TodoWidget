@@ -87,6 +87,7 @@ export default function ThemeApp() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [error, setError] = useState("");
+  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -94,22 +95,23 @@ export default function ThemeApp() {
     Promise.all([
       loadState(),
       window.todoApi?.getThemePayload() || Promise.resolve({ theme: null }),
-      invoke<FontList>("font_families").catch(() => ({ all: [], cjk: [] })),
     ])
-      .then(([next, payload, familyList]) => {
+      .then(([next, payload]) => {
         if (!alive) return;
         setState(next);
         applyPalette(next.palette);
         setBase((payload as Payload).theme || null);
         setForm(defaultTheme((payload as Payload).theme || null));
-        setFonts(familyList as FontList);
-        if (!(payload as Payload).theme) {
-          window.setTimeout(() => previewRef.current?.focus(), 50);
-        }
       })
       .catch(() => {
         if (alive) setError("后端未连接，请重新打开配色编辑器");
       });
+    // 字体列表要扫系统字体，先让窗口显示出来，字体慢慢补
+    invoke<FontList>("font_families")
+      .then((list) => {
+        if (alive) setFonts(list);
+      })
+      .catch(() => undefined);
     const off = window.todoApi?.onThemePayload;
     if (off) {
       window.todoApi!.onThemePayload((payload) => {
@@ -117,10 +119,24 @@ export default function ThemeApp() {
         setForm(defaultTheme(payload.theme || null));
         setPage("color");
       });
-    }    return () => {
+    }
+    return () => {
       alive = false;
     };
   }, []);
+
+  // 预览裁切要知道底图原始尺寸：cover + zoom + offset
+  useEffect(() => {
+    if (form.mode !== "image" || !form.image) {
+      setImageSize(null);
+      return;
+    }
+    const image = new Image();
+    image.onload = () => {
+      setImageSize({ width: image.naturalWidth, height: image.naturalHeight });
+    };
+    image.src = `todo-asset://local/${String(form.image).replace(/^\/+/, "")}`;
+  }, [form.mode, form.image]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -274,10 +290,19 @@ export default function ThemeApp() {
   if (form.mode === "gradient") {
     previewStyle = { backgroundImage: gradientCss(form.grad_start, form.grad_end, form.grad_angle) };
   } else if (form.mode === "image" && form.image) {
+    const zoom = Math.max(1, Math.min(3, Number(form.zoom) || 1));
+    const offset = form.offset || [0, 0];
+    let size = `${Math.round(zoom * 100)}%`;
+    if (imageSize && imageSize.width > 0 && imageSize.height > 0) {
+      // 跟主线一样: 先 cover 铺满预览, 再按 zoom 放大, offset 决定取哪一块
+      const scale = Math.max(150 / imageSize.width, 206 / imageSize.height) * zoom;
+      size = `${Math.ceil(imageSize.width * scale)}px ${Math.ceil(imageSize.height * scale)}px`;
+    }
     previewStyle = {
       backgroundImage: `url(todo-asset://local/${String(form.image).replace(/^\/+/, "")})`,
-      backgroundSize: `${Math.round((Number(form.zoom) || 1) * 100)}%`,
-      backgroundPosition: `${50 + (Number(form.offset?.[0]) || 0) * 50}% ${50 + (Number(form.offset?.[1]) || 0) * 50}%`,
+      backgroundSize: size,
+      backgroundPosition: `${50 + (Number(offset[0]) || 0) * 50}% ${50 + (Number(offset[1]) || 0) * 50}%`,
+      backgroundRepeat: "no-repeat",
     };
   }
   const barStyle: CSSProperties = form.bars_grad

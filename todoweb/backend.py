@@ -485,6 +485,8 @@ class WebBackend:
             "completed": it.get("completed_at") or "",
             "note": bool((it.get("note") or "").strip()),
             "note_pinned": bool(it.get("note_pinned")),
+            "note_pos": it.get("note_pos") or "",
+            "note_size": it.get("note_size") or "",
             "children": [self.item_json(k) for k in kids],
         }
         if kids:
@@ -831,7 +833,11 @@ class WebBackend:
         """系统里可用的字族：all 给西文，cjk 给中文
 
         打包后的 sidecar 不一定带 Pillow/Tk，取不到就退回同一份列表。
+        扫一次就缓存住，后面再开配色编辑器不用重扫。
         """
+        cached = getattr(self, "_font_cache", None)
+        if cached is not None:
+            return cached
         try:
             names = fonts.registry_families()
         except Exception:
@@ -843,7 +849,9 @@ class WebBackend:
         if not names:
             names = ["Microsoft YaHei UI"]
             cjk = list(names)
-        return {"all": list(names), "cjk": list(cjk)}
+        result = {"all": list(names), "cjk": list(cjk)}
+        self._font_cache = result
+        return result
 
     # ---------------- 窗口 ----------------
     def minimize(self):

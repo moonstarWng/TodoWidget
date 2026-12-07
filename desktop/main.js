@@ -197,6 +197,7 @@ const noteTimers = new Map();
 let imageViewer = null;
 let themeEditorWindow = null;
 let themeEditorPayload = null;
+let cachedState = null;
 const INFO_BAR_H = 26;
 let quitting = false;
 let folded = false;
@@ -535,20 +536,8 @@ function openSettingsWindow() {
   }
   const width = 560 + SHADOW_MARGIN * 2;
   const height = 500 + SHADOW_MARGIN * 2;
-  let x;
-  let y;
-  if (mainWindow) {
-    const b = mainWindow.getBounds();
-    x = Math.round(b.x + b.width / 2 - width / 2);
-    y = Math.round(b.y + b.height / 2 - height / 2);
-  } else {
-    const area = screen.getPrimaryDisplay().workArea;
-    x = Math.round(area.x + (area.width - width) / 2);
-    y = Math.round(area.y + (area.height - height) / 2);
-  }
-  const area = screen.getDisplayNearestPoint({ x, y }).workArea;
-  x = Math.max(area.x + 8, Math.min(x, area.x + area.width - width - 8));
-  y = Math.max(area.y + 8, Math.min(y, area.y + area.height - height - 8));
+  // 设置窗口摆在屏幕中间（主窗口所在那块屏），不跟着主窗口位置走
+  const { x, y } = centeredOn(workAreaFor(mainWindow), width, height);
   settingsWindow = new BrowserWindow({
     x,
     y,
@@ -619,20 +608,8 @@ function openThemeEditorWindow(payload) {
   const width = 710 + SHADOW_MARGIN * 2;
   const height = 620 + SHADOW_MARGIN * 2;
   const base = settingsWindow && !settingsWindow.isDestroyed() ? settingsWindow : mainWindow;
-  let x;
-  let y;
-  if (base && !base.isDestroyed()) {
-    const b = base.getBounds();
-    x = Math.round(b.x + b.width / 2 - width / 2);
-    y = Math.round(b.y + b.height / 2 - height / 2);
-  } else {
-    const area = screen.getPrimaryDisplay().workArea;
-    x = Math.round(area.x + (area.width - width) / 2);
-    y = Math.round(area.y + (area.height - height) / 2);
-  }
-  const area = screen.getDisplayNearestPoint({ x, y }).workArea;
-  x = Math.max(area.x + 8, Math.min(x, area.x + area.width - width - 8));
-  y = Math.max(area.y + 8, Math.min(y, area.y + area.height - height - 8));
+  // 跟主线一样: 按「从哪个窗口打开」所在的那块屏幕居中
+  const { x, y } = centeredOn(workAreaFor(base), width, height);
   themeEditorWindow = new BrowserWindow({
     x,
     y,
@@ -677,10 +654,39 @@ function openThemeEditorWindow(payload) {
 
 function broadcastState(sender, result) {
   if (!result || !Array.isArray(result.lists)) return;
+  cachedState = result;
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed() || win.webContents === sender) continue;
     win.webContents.send("state-changed", result);
   }
+}
+
+/**
+ * 当前显示器的工作区：传了窗口就按窗口所在的屏，否则主屏
+ * @param {BrowserWindow} win 参考窗口
+ */
+function workAreaFor(win) {
+  if (win && !win.isDestroyed()) {
+    const b = win.getBounds();
+    return screen.getDisplayNearestPoint({
+      x: Math.round(b.x + b.width / 2),
+      y: Math.round(b.y + b.height / 2),
+    }).workArea;
+  }
+  return screen.getPrimaryDisplay().workArea;
+}
+
+/**
+ * 在屏幕中间摆一个窗口
+ * @param {object} area 显示器工作区
+ * @param {number} width 窗口宽
+ * @param {number} height 窗口高
+ */
+function centeredOn(area, width, height) {
+  return {
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + (area.height - height) / 2),
+  };
 }
 
 function openManagerWindow() {
@@ -691,20 +697,7 @@ function openManagerWindow() {
   }
   const width = 480 + SHADOW_MARGIN * 2;
   const height = 400 + SHADOW_MARGIN * 2;
-  let x;
-  let y;
-  if (mainWindow) {
-    const b = mainWindow.getBounds();
-    x = Math.round(b.x + b.width / 2 - width / 2);
-    y = Math.round(b.y + b.height / 2 - height / 2);
-  } else {
-    const area = screen.getPrimaryDisplay().workArea;
-    x = Math.round(area.x + (area.width - width) / 2);
-    y = Math.round(area.y + (area.height - height) / 2);
-  }
-  const area = screen.getDisplayNearestPoint({ x, y }).workArea;
-  x = Math.max(area.x + 8, Math.min(x, area.x + area.width - width - 8));
-  y = Math.max(area.y + 8, Math.min(y, area.y + area.height - height - 8));
+  const { x, y } = centeredOn(workAreaFor(mainWindow), width, height);
   managerWindow = new BrowserWindow({
     x,
     y,
@@ -761,6 +754,27 @@ function parseNotePos(value) {
   return { x: Number(match[1]), y: Number(match[2]) };
 }
 
+/**
+ * 从缓存的状态里找一条任务（便签几何用，避免开窗前还要等一次 RPC）
+ * @param {string} itemId 任务 id
+ */
+function findCachedItem(itemId) {
+  if (!cachedState || !Array.isArray(cachedState.lists)) return null;
+  const walk = (items) => {
+    for (const item of items || []) {
+      if (item.id === itemId) return item;
+      const found = walk(item.children);
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const list of cachedState.lists) {
+    const found = walk(list.items);
+    if (found) return found;
+  }
+  return null;
+}
+
 function scheduleNoteGeometry(itemId, win) {
   clearTimeout(noteTimers.get(itemId));
   noteTimers.set(itemId, setTimeout(() => {
@@ -769,36 +783,45 @@ function scheduleNoteGeometry(itemId, win) {
     const pos = `${bounds.x + SHADOW_MARGIN},${bounds.y + SHADOW_MARGIN}`;
     const size = `${Math.max(1, bounds.width - SHADOW_MARGIN * 2)}x${Math.max(1, bounds.height - SHADOW_MARGIN * 2)}`;
     rpc.call("set_note_meta", [itemId, { pos, size }])
+      .then((state) => {
+        if (state && Array.isArray(state.lists)) cachedState = state;
+      })
       .catch((err) => log("save note geom failed:", err.message));
   }, 500));
 }
 
-async function openNoteWindow(itemId) {
+function openNoteWindow(itemId) {
   const existing = noteWindows.get(itemId);
   if (existing && !existing.isDestroyed()) {
     existing.show();
     existing.focus();
     return;
   }
-  let note = null;
-  try {
-    note = await rpc.call("get_note", [itemId]);
-  } catch (err) {
-    log("get note failed:", err.message);
-    return;
-  }
-  if (!note) return;
-  const size = parseNoteSize(note.size);
+  const item = findCachedItem(itemId);
+  // 缓存里已经能看到这条任务被删了，就不开空窗
+  if (cachedState && !item) return;
+  const size = parseNoteSize(item && item.note_size);
   const mainBounds = mainWindow ? mainWindow.getBounds() : null;
-  const pos = parseNotePos(note.pos) || {
+  const wanted = parseNotePos(item && item.note_pos) || {
     x: mainBounds ? mainBounds.x + 40 : 220,
     y: mainBounds ? mainBounds.y + 80 : 200,
   };
+  // 旧数据可能记的是别的分辨率/显示器上的位置，夹回当前屏幕里再开
+  const area = screen.getDisplayNearestPoint({
+    x: wanted.x + Math.round(size.width / 2),
+    y: wanted.y + Math.round(size.height / 2),
+  }).workArea;
+  size.width = Math.min(size.width, Math.max(280, area.width - 40));
+  size.height = Math.min(size.height, Math.max(180, area.height - 40));
   const width = size.width + SHADOW_MARGIN * 2;
   const height = size.height + SHADOW_MARGIN * 2;
+  const pos = {
+    x: Math.max(area.x + 4, Math.min(wanted.x - SHADOW_MARGIN, area.x + area.width - width - 4)),
+    y: Math.max(area.y + 4, Math.min(wanted.y - SHADOW_MARGIN, area.y + area.height - height - 4)),
+  };
   const win = new BrowserWindow({
-    x: pos.x - SHADOW_MARGIN,
-    y: pos.y - SHADOW_MARGIN,
+    x: pos.x,
+    y: pos.y,
     width,
     height,
     frame: false,
@@ -971,6 +994,7 @@ async function start() {
     app.quit();
     return;
   }
+  cachedState = state;
   try {
     dataDir = await rpc.call("data_dir", []);
   } catch (err) {
@@ -1028,6 +1052,7 @@ ipcMain.handle("rpc", async (event, method, ...args) => {
   try {
     const result = await rpc.call(method, args,
       method === "bootstrap" ? 60000 : 30000);
+    if (result && Array.isArray(result.lists)) cachedState = result;
     if (mainWindow && result && result.conf) mainWindow.__conf = result.conf;
     if (!NO_BROADCAST.has(method)) broadcastState(event.sender, result);
     return result;
@@ -1175,6 +1200,8 @@ ipcMain.handle("window:open-theme-editor", (_event, payload) => {
 });
 
 ipcMain.handle("theme:payload", () => themeEditorPayload);
+
+ipcMain.handle("state:snapshot", () => cachedState);
 
 ipcMain.handle("window:quit", quitApp);
 

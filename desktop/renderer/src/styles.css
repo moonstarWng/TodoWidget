@@ -61,9 +61,11 @@ button {
   overflow: hidden;
 }
 .frame.folded { border-radius: 12px; }
-/* 收起时标题固定为「待办清单」，不省略 */
+/* 收起时标题固定为「待办清单」，不省略，也不能点开清单切换 */
 .frame.folded .title-btn,
 .frame.folded .title { max-width: none; }
+.frame.folded .title-btn { cursor: default; }
+.frame.folded .title-btn:hover { background: transparent; }
 .skin-layer {
   position: absolute;
   inset: 0;

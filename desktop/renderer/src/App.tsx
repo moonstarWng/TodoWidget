@@ -150,6 +150,7 @@ type RowProps = {
   onCommitEdit: (id: string, text: string) => void;
   onCancelEdit: () => void;
   onSelect: (id: string) => void;
+  onRowClick: (id: string) => void;
   onContext: (event: ReactMouseEvent, id: string) => void;
   onOpenNote: (id: string) => void;
   dragId: string | null;
@@ -173,7 +174,7 @@ function Row(props: RowProps) {
       className={classes.join(" ")}
       data-id={item.id}
       style={{ "--depth": depth } as CSSProperties}
-      onClick={() => props.onSelect(item.id)}
+      onClick={() => props.onRowClick(item.id)}
       onPointerDown={(event) => props.onRowPointerDown(event, item.id)}
       onDoubleClick={(event) => {
         const target = event.target as HTMLElement;
@@ -351,8 +352,42 @@ export default function App() {
   const layoutRef = useRef<Map<string, RowMeta>>(new Map());
   const dragRef = useRef<{ id: string; active: boolean; startX: number; startY: number } | null>(null);
   const dropRef = useRef<DropTarget | null>(null);
+  const lastClickRef = useRef<{ id: string; time: number } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTargetState] = useState<DropTarget | null>(null);
+  const [frameSize, setFrameSize] = useState({ width: 0, height: 0 });
+  const [imageSizes, setImageSizes] = useState<Record<string, { width: number; height: number }>>({});
+
+  // 窗口内容区大小: 图片皮肤按 cover 裁切要用
+  useEffect(() => {
+    const update = () => {
+      setFrameSize({
+        width: Math.max(1, window.innerWidth - 48),
+        height: Math.max(1, window.innerHeight - 48),
+      });
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  const imageSkinUrl = (() => {
+    const skinInfo = state?.palette?.skin as { mode?: string; url?: string } | null | undefined;
+    return skinInfo && skinInfo.mode === "image" && skinInfo.url ? skinInfo.url : "";
+  })();
+
+  // 记下底图原始尺寸, cover + zoom 才能算得跟主线一样
+  useEffect(() => {
+    if (!imageSkinUrl || imageSizes[imageSkinUrl]) return;
+    const image = new Image();
+    image.onload = () => {
+      setImageSizes((prev) => ({
+        ...prev,
+        [imageSkinUrl]: { width: image.naturalWidth, height: image.naturalHeight },
+      }));
+    };
+    image.src = imageSkinUrl;
+  }, [imageSkinUrl, imageSizes]);
 
   useEffect(() => {
     let alive = true;
@@ -519,6 +554,22 @@ export default function App() {
     const value = target === "done" ? conf.sort_mode_done : conf.sort_mode_pending;
     const fallback = target === "done" ? "time" : "manual";
     return String(value || fallback);
+  }
+
+  /**
+   * 行点击：自己记时间判定双击。
+   * 窗口从别的程序激活时的第一次点击不会合成 dblclick，靠自己判更可靠。
+   * @param id 任务 id
+   */
+  function onRowClick(id: string) {
+    setSelected(id);
+    const now = Date.now();
+    const last = lastClickRef.current;
+    lastClickRef.current = { id, time: now };
+    if (last && last.id === id && now - last.time < 520) {
+      lastClickRef.current = null;
+      window.todoApi?.openNote(id);
+    }
   }
 
   function onRowPointerDown(event: ReactPointerEvent<HTMLDivElement>, id: string) {
@@ -772,6 +823,7 @@ export default function App() {
     onCommitEdit: commitEdit,
     onCancelEdit: () => setEditing(null),
     onSelect: setSelected,
+    onRowClick,
     onContext: openRowMenu,
     onOpenNote: (id: string) => window.todoApi?.openNote(id),
     dragId,
@@ -827,13 +879,23 @@ export default function App() {
   );
   let skinStyle: CSSProperties | null = null;
   if (skin && skin.mode === "image" && skin.url) {
-    const zoom = Number(skin.zoom) || 1;
+    const zoom = Math.max(1, Math.min(3, Number(skin.zoom) || 1));
     const offset = skin.offset || [0, 0];
+    const natural = imageSizes[skin.url];
+    const areaW = frameSize.width || 1;
+    const areaH = frameSize.height || 1;
+    let size = `${Math.round(zoom * 100)}%`;
+    if (natural && natural.width > 0 && natural.height > 0) {
+      // 跟主线 crop_skin_image 一样: 先 cover 铺满, 再乘 zoom, 多出来的部分按 offset 取景
+      const scale = Math.max(areaW / natural.width, areaH / natural.height) * zoom;
+      size = `${Math.ceil(natural.width * scale)}px ${Math.ceil(natural.height * scale)}px`;
+    }
     skinStyle = {
       backgroundImage: `url(${skin.url})`,
-      backgroundSize: `${Math.round(zoom * 100)}%`,
+      backgroundSize: size,
       backgroundPosition: `${50 + (Number(offset[0]) || 0) * 50}% ${50 + (Number(offset[1]) || 0) * 50}%`,
-      opacity: 1 - Math.min(0.8, Number(skin.alpha) || 0),
+      backgroundRepeat: "no-repeat",
+      opacity: 1 - Math.min(0.6, Number(skin.alpha) || 0),
     };
   } else if (skin && skin.mode === "gradient") {
     skinStyle = {
@@ -873,7 +935,11 @@ export default function App() {
         className="titlebar drag"
         onContextMenu={openHeaderMenu}
       >
-        <button className="title-btn no-drag" onClick={openListMenu}>
+        <button
+          className="title-btn no-drag"
+          onClick={folded ? undefined : openListMenu}
+          title={folded ? "待办清单" : "切换清单"}
+        >
           <span className="dot" style={{ background: list.color }} />
           <span className="title">{folded ? "待办清单" : list.name}</span>
           {!folded ? <span className="chev-down">▾</span> : null}

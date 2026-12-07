@@ -86,6 +86,7 @@ declare global {
       openSettings: () => Promise<void>;
       openThemeEditor: (payload: { theme: Record<string, any> | null }) => Promise<void>;
       getThemePayload: () => Promise<{ theme: Record<string, any> | null }>;
+      getSnapshot: () => Promise<State | null>;
       onThemePayload: (callback: (payload: { theme: Record<string, any> | null }) => void) => void;
       openManager: () => Promise<void>;
       openNote: (itemId: string) => Promise<void>;

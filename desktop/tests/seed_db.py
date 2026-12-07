@@ -96,6 +96,7 @@ def main():
     image_token = "note_images/seed-view.png"
     write_png(os.path.join(data_dir, "note_images", "seed-view.png"), 200, 120)
     image["note"] = "下面是一张图\n![]({})\n看图".format(image_token)
+    write_png(os.path.join(data_dir, "theme_bg", "seed-bg.png"), 200, 120)
 
     items = [
         make(today_text, stamp(now)),

@@ -349,3 +349,130 @@ test("关掉设置窗口会一起关掉配色编辑器", async () => {
     await closeApp(h);
   }
 });
+
+test("收起后点击标题不会弹出清单切换", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.locator(".fold").click();
+    await h.page.waitForTimeout(300);
+    await h.page.locator(".title-btn").click();
+    await h.page.waitForTimeout(400);
+    await expect(h.page.locator(".menu")).toHaveCount(0);
+    await expect(h.page.locator(".title")).toHaveText("待办清单");
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("两次普通点击也能打开便签（激活窗口时的第一次点击不算双击）", async () => {
+  const h = await launchApp();
+  try {
+    await setConf(h.page, { sort_mode_pending: "manual" });
+    await h.page.reload();
+    await h.page.waitForSelector(".frame");
+    await h.page.waitForTimeout(300);
+    const box = await rowByText(h.page, h.seed.todayText).boundingBox();
+    expect(box).toBeTruthy();
+    if (!box) return;
+    const x = box.x + box.width - 60;
+    const y = box.y + box.height / 2;
+    const promise = h.app.waitForEvent("window", { timeout: 15000 });
+    await h.page.mouse.move(x, y);
+    await h.page.mouse.down();
+    await h.page.mouse.up();
+    await h.page.waitForTimeout(110);
+    await h.page.mouse.down();
+    await h.page.mouse.up();
+    const note = await promise;
+    await note.waitForSelector(".note-frame");
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("便签位置存到屏幕外时会夹回屏幕里", async () => {
+  const h = await launchApp();
+  try {
+    const state = await getState(h.page);
+    const list = state.lists.find((item: any) => item.id === state.current);
+    const target = list.items.find((item: any) => item.text === h.seed.noteText);
+    await h.page.evaluate(
+      async (id) => (window as any).todoApi.invoke(
+        "set_note_meta", id, { pos: "9000,9000", size: "420x300" }
+      ),
+      target.id
+    );
+    const promise = h.app.waitForEvent("window", { timeout: 15000 });
+    await rowByText(h.page, h.seed.noteText).locator(".text").dblclick();
+    const note = await promise;
+    await note.waitForSelector(".note-frame");
+    const noteWin = await h.app.browserWindow(note);
+    const bounds = await noteWin.evaluate((win) => win.getBounds());
+    const area = await h.app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
+    expect(bounds.x).toBeGreaterThanOrEqual(area.x - 1);
+    expect(bounds.y).toBeGreaterThanOrEqual(area.y - 1);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(area.x + area.width + 1);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(area.y + area.height + 1);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("设置窗口出现在屏幕中间", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.evaluate(async () => (window as any).todoApi.openSettings());
+    const settings = await waitForWindow(h.app, "#settings");
+    await settings.waitForSelector(".settings-frame");
+    const bounds = await (await h.app.browserWindow(settings)).evaluate((win) => win.getBounds());
+    const area = await h.app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
+    const dx = Math.abs((bounds.x + bounds.width / 2) - (area.x + area.width / 2));
+    const dy = Math.abs((bounds.y + bounds.height / 2) - (area.y + area.height / 2));
+    expect(dx).toBeLessThanOrEqual(10);
+    expect(dy).toBeLessThanOrEqual(10);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("图片皮肤按 cover + zoom 裁切，不拉伸变形", async () => {
+  const h = await launchApp();
+  try {
+    const theme = {
+      id: "seedbg",
+      name: "图片配色",
+      mode: "image",
+      bg: "#1b1d24",
+      accent: "#5b9cff",
+      fg: "",
+      image: "theme_bg/seed-bg.png",
+      zoom: 1,
+      offset: [0, 0],
+      alpha: 0,
+      scrim: "off",
+      radius: 8,
+      border: { mode: "none", width: 2, color: "#3b7cf6", color2: "#8a5cf6" },
+      bars_split: false,
+    };
+    await setConf(h.page, { themes: [theme], theme: "custom:seedbg" });
+    await h.page.reload();
+    await h.page.waitForSelector(".skin-layer");
+    await h.page.waitForTimeout(600);
+    const info = await h.page.evaluate(() => {
+      const layer = document.querySelector(".skin-layer") as HTMLElement;
+      const style = getComputedStyle(layer);
+      return {
+        size: style.backgroundSize,
+        frameH: window.innerHeight - 48,
+      };
+    });
+    expect(info.size).not.toContain("%");
+    const parts = info.size.split(" ").map((value) => Number.parseFloat(value));
+    expect(parts.length).toBe(2);
+    // 200x120 的图在 340x560 的窗口里: cover 后高度正好等于窗口高
+    expect(Math.abs(parts[1] - info.frameH)).toBeLessThanOrEqual(2);
+    expect(parts[0]).toBeGreaterThanOrEqual(parts[1]);
+  } finally {
+    await closeApp(h);
+  }
+});
