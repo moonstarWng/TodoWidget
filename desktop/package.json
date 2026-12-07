@@ -1,6 +1,6 @@
 {
   "name": "todo-desktop",
-  "version": "2026.12.6",
+  "version": "2026.12.8",
   "private": true,
   "description": "待办清单 · Electron 桌面端",
   "main": "main.js",

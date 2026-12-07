@@ -154,3 +154,37 @@ export async function setConf(page: Page, values: Record<string, unknown>) {
     values
   );
 }
+
+export async function findItemId(page: Page, text: string): Promise<string> {
+  const state = await getState(page);
+  const walk = (items: any[]): string => {
+    for (const item of items) {
+      if (item.text === text) return item.id;
+      const found = walk(item.children || []);
+      if (found) return found;
+    }
+    return "";
+  };
+  for (const list of state.lists || []) {
+    const found = walk(list.items || []);
+    if (found) return found;
+  }
+  return "";
+}
+
+/**
+ * 双击任务打开便签并等窗口出来（便签窗口可能是预热窗复用，不会有 window 事件）
+ * @param h 启动现场
+ * @param text 任务文字
+ */
+export async function openNoteWindowByText(
+  h: Harness,
+  text: string
+): Promise<Page> {
+  const id = await findItemId(h.page, text);
+  const promise = waitForWindow(h.app, "#note/" + encodeURIComponent(id));
+  await rowByText(h.page, text).locator(".text").dblclick();
+  const note = await promise;
+  await note.waitForSelector(".note-frame", { timeout: 20000 });
+  return note;
+}

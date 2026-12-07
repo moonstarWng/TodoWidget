@@ -1,34 +1,25 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App";
-import ManagerApp from "./ManagerApp";
-import NoteApp from "./NoteApp";
-import SettingsApp from "./SettingsApp";
-import ThemeApp from "./ThemeApp";
-import ViewApp from "./ViewApp";
 import "./styles.css";
 
 const hash = window.location.hash;
-const settingsMode = hash.startsWith("#settings");
-const managerMode = hash.startsWith("#manage");
-const noteMode = hash.startsWith("#note/");
-const viewMode = hash.startsWith("#view/");
-const themeMode = hash.startsWith("#theme");
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    {viewMode ? (
-      <ViewApp />
-    ) : themeMode ? (
-      <ThemeApp />
-    ) : noteMode ? (
-      <NoteApp />
-    ) : settingsMode ? (
-      <SettingsApp />
-    ) : managerMode ? (
-      <ManagerApp />
-    ) : (
-      <App />
-    )}
-  </React.StrictMode>
-);
+/**
+ * 按窗口类型只加载对应的页面代码，便签/设置这些窗口不用把整个前端都解析一遍。
+ */
+function loadRoot() {
+  if (hash.startsWith("#view/")) return import("./ViewApp");
+  if (hash.startsWith("#theme")) return import("./ThemeApp");
+  if (hash.startsWith("#note/")) return import("./NoteApp");
+  if (hash.startsWith("#settings")) return import("./SettingsApp");
+  if (hash.startsWith("#manage")) return import("./ManagerApp");
+  return import("./App");
+}
+
+loadRoot().then(({ default: Root }) => {
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <Root />
+    </React.StrictMode>
+  );
+});

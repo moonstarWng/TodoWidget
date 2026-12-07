@@ -63,6 +63,37 @@
   background: rgba(236, 220, 174, .55);
   overflow-x: auto;
 }
+.note-links {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-top: 1px solid rgba(201, 180, 129, .55);
+  background: rgba(236, 220, 174, .35);
+  overflow-x: auto;
+}
+.note-links::-webkit-scrollbar { height: 5px; }
+.note-links::-webkit-scrollbar-thumb { background: #d3c197; border-radius: 999px; }
+.note-links-label {
+  flex: none;
+  font-size: 10px;
+  color: #857a5f;
+}
+.note-link {
+  flex: none;
+  max-width: 320px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: #1a56a8;
+  text-decoration: underline;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.note-link:hover { background: rgba(26, 86, 168, .1); }
 .note-images::-webkit-scrollbar { height: 5px; }
 .note-images::-webkit-scrollbar-thumb { background: #d3c197; border-radius: 999px; }
 .note-images-label {

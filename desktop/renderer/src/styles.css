@@ -498,6 +498,20 @@ button {
   color: var(--fg-faint);
 }
 .pin { font-size: 11px; }
+/* 便签标记紧跟在文字后面（不是行尾），基线也不至于掉下去 */
+.text-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.text-wrap .text { flex: 0 1 auto; }
+.note {
+  flex: none;
+  font-size: 11px;
+  line-height: 1;
+}
 
 .banner {
   margin: 4px 6px 6px;

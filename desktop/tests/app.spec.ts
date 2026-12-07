@@ -7,6 +7,7 @@ import {
   findItem,
   getState,
   launchApp,
+  openNoteWindowByText,
   rowByText,
   setConf,
   waitForWindow,
@@ -108,14 +109,16 @@ test("手动模式拖拽排序生效", async () => {
       { steps: 12 }
     );
     await h.page.mouse.up();
-    await h.page.waitForTimeout(800);
-
-    const state = await getState(h.page);
-    const list = state.lists.find((item: any) => item.id === state.current);
-    const texts = list.items.filter((item: any) => !item.done).map((item: any) => item.text);
-    const moved = texts.indexOf(h.seed.todayText);
-    const anchor = texts.indexOf(h.seed.yearText);
-    expect(moved).toBeGreaterThan(anchor);
+    await expect
+      .poll(async () => {
+        const state = await getState(h.page);
+        const list = state.lists.find((item: any) => item.id === state.current);
+        const texts = list.items
+          .filter((item: any) => !item.done)
+          .map((item: any) => item.text);
+        return texts.indexOf(h.seed.todayText) > texts.indexOf(h.seed.yearText);
+      }, { timeout: 5000 })
+      .toBe(true);
   } finally {
     await closeApp(h);
   }
@@ -124,13 +127,7 @@ test("手动模式拖拽排序生效", async () => {
 test("便签：保存、钉住、主窗口焦点关闭未钉住", async () => {
   const h = await launchApp();
   try {
-    const openNote = async () => {
-      const promise = h.app.waitForEvent("window", { timeout: 15000 });
-      await rowByText(h.page, h.seed.noteText).locator(".text").dblclick();
-      const note = await promise;
-      await note.waitForSelector(".note-frame");
-      return note;
-    };
+    const openNote = () => openNoteWindowByText(h, h.seed.noteText);
 
     let note = await openNote();
     await expect(note.locator(".note-text")).toHaveValue(/便签内容/);

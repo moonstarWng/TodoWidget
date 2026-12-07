@@ -2,8 +2,10 @@ import { expect, test } from "@playwright/test";
 import fs from "fs";
 import {
   closeApp,
+  findItemId,
   getState,
   launchApp,
+  openNoteWindowByText,
   relaunchApp,
   rowByText,
   setConf,
@@ -12,11 +14,7 @@ import {
 } from "./helpers";
 
 async function openNote(h: Awaited<ReturnType<typeof launchApp>>, text: string) {
-  const promise = h.app.waitForEvent("window", { timeout: 15000 });
-  await rowByText(h.page, text).locator(".text").dblclick();
-  const note = await promise;
-  await note.waitForSelector(".note-frame");
-  return note;
+  return openNoteWindowByText(h, text);
 }
 
 function viewerWindows(h: Awaited<ReturnType<typeof launchApp>>) {
@@ -106,8 +104,11 @@ test("钉住的便签重启后不会自动弹出来", async () => {
     );
 
     second = await relaunchApp(h);
-    await second.page.waitForTimeout(1500);
-    expect(second.app.windows().length).toBe(1);
+    await second.page.waitForTimeout(1800);
+    // 预热用的便签窗口是隐藏的，这里只数真正显示出来的窗口
+    const visible = await second.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().filter((win) => win.isVisible()).length);
+    expect(visible).toBe(1);
     const again = await getState(second.page);
     const listAgain = again.lists.find((item: any) => item.id === again.current);
     const pinned = listAgain.items.find((item: any) => item.text === h.seed.noteText);
@@ -215,13 +216,20 @@ test("收起后窗口跟着变窄，标题不省略", async () => {
     await expect
       .poll(async () => (await mainWin.evaluate((win) => win.getBounds())).width)
       .toBeLessThan(before.width * 0.7);
-    const title = h.page.locator(".title");
-    await expect(title).toHaveText("待办清单");
-    const metrics = await title.evaluate((el) => ({
-      scroll: (el as HTMLElement).scrollWidth,
-      client: (el as HTMLElement).clientWidth,
-    }));
-    expect(metrics.scroll).toBeLessThanOrEqual(metrics.client + 1);
+    // 反复收放也要量得准，偶尔差 1px 就会出省略号
+    for (let round = 0; round < 3; round += 1) {
+      const title = h.page.locator(".title");
+      await expect(title).toHaveText("待办清单");
+      const metrics = await title.evaluate((el) => ({
+        scroll: (el as HTMLElement).scrollWidth,
+        client: (el as HTMLElement).clientWidth,
+      }));
+      expect(metrics.scroll).toBeLessThanOrEqual(metrics.client + 1);
+      await h.page.locator(".fold").click();
+      await h.page.waitForTimeout(350);
+      await h.page.locator(".fold").click();
+      await h.page.waitForTimeout(350);
+    }
   } finally {
     await closeApp(h);
   }
@@ -238,7 +246,8 @@ test("手动排序模式下双击行任意位置都能打开便签", async () =>
     const box = await row.boundingBox();
     expect(box).toBeTruthy();
     if (!box) return;
-    const promise = h.app.waitForEvent("window", { timeout: 15000 });
+    const id = await findItemId(h.page, h.seed.todayText);
+    const promise = waitForWindow(h.app, "#note/" + encodeURIComponent(id));
     await h.page.mouse.dblclick(box.x + box.width - 40, box.y + box.height / 2);
     const note = await promise;
     await note.waitForSelector(".note-frame");
@@ -376,7 +385,8 @@ test("两次普通点击也能打开便签（激活窗口时的第一次点击�
     if (!box) return;
     const x = box.x + box.width - 60;
     const y = box.y + box.height / 2;
-    const promise = h.app.waitForEvent("window", { timeout: 15000 });
+    const id = await findItemId(h.page, h.seed.todayText);
+    const promise = waitForWindow(h.app, "#note/" + encodeURIComponent(id));
     await h.page.mouse.move(x, y);
     await h.page.mouse.down();
     await h.page.mouse.up();
@@ -402,17 +412,21 @@ test("便签位置存到屏幕外时会夹回屏幕里", async () => {
       ),
       target.id
     );
-    const promise = h.app.waitForEvent("window", { timeout: 15000 });
+    const promise = waitForWindow(h.app, "#note/" + encodeURIComponent(target.id));
     await rowByText(h.page, h.seed.noteText).locator(".text").dblclick();
     const note = await promise;
     await note.waitForSelector(".note-frame");
     const noteWin = await h.app.browserWindow(note);
     const bounds = await noteWin.evaluate((win) => win.getBounds());
-    const area = await h.app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
-    expect(bounds.x).toBeGreaterThanOrEqual(area.x - 1);
-    expect(bounds.y).toBeGreaterThanOrEqual(area.y - 1);
-    expect(bounds.x + bounds.width).toBeLessThanOrEqual(area.x + area.width + 1);
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(area.y + area.height + 1);
+    const areas = await h.app.evaluate(({ screen }) =>
+      screen.getAllDisplays().map((display) => display.workArea));
+    const inside = areas.some((area) => (
+      bounds.x >= area.x - 1
+      && bounds.y >= area.y - 1
+      && bounds.x + bounds.width <= area.x + area.width + 1
+      && bounds.y + bounds.height <= area.y + area.height + 1
+    ));
+    expect(inside).toBe(true);
   } finally {
     await closeApp(h);
   }
@@ -472,6 +486,37 @@ test("图片皮肤按 cover + zoom 裁切，不拉伸变形", async () => {
     // 200x120 的图在 340x560 的窗口里: cover 后高度正好等于窗口高
     expect(Math.abs(parts[1] - info.frameH)).toBeLessThanOrEqual(2);
     expect(parts[0]).toBeGreaterThanOrEqual(parts[1]);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("收起后标题区域恢复成可拖动", async () => {
+  const h = await launchApp();
+  try {
+    const region = () => h.page.locator(".title-btn").evaluate(
+      (el) => getComputedStyle(el).getPropertyValue("-webkit-app-region").trim()
+    );
+    expect(await region()).toBe("no-drag");
+    await h.page.locator(".fold").click();
+    await h.page.waitForTimeout(400);
+    expect(await region()).toBe("drag");
+    await expect(h.page.locator(".title-btn")).not.toHaveClass(/no-drag/);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("便签编辑态里的超链接也能点", async () => {
+  const h = await launchApp();
+  try {
+    const row = rowByText(h.page, h.seed.noteText);
+    await expect(row.locator(".note")).toHaveCount(1);
+    const note = await openNote(h, h.seed.noteText);
+    await expect(note.locator(".note-link")).toHaveCount(1);
+    await expect(note.locator(".note-link")).toContainText("example.com");
+    await note.locator(".note-btn", { hasText: "预览" }).click();
+    await expect(note.locator(".note-preview a")).toContainText("example.com");
   } finally {
     await closeApp(h);
   }

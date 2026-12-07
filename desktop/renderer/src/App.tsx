@@ -223,9 +223,11 @@ function Row(props: RowProps) {
           onBlur={(event) => props.onCommitEdit(item.id, event.currentTarget.value)}
         />
       ) : (
-        <span className="text">{item.text}</span>
+        <span className="text-wrap">
+          <span className="text">{item.text}</span>
+          {item.note ? <span className="note" title="有便签">✎</span> : null}
+        </span>
       )}
-      {item.note ? <span className="note" title="有便签">✎</span> : null}
       {item.pinned ? <span className="pin" title="置顶">📌</span> : null}
       {hasKids ? <span className="leaf">{leafCount(item)}</span> : null}
     </div>
@@ -301,26 +303,37 @@ function DoneGroup(props: DoneGroupProps): JSX.Element {
 /**
  * 收起状态下横条需要多宽：按顶栏实际内容量出来（标题固定为「待办清单」），
  * 和老版 folded_width() 一样不留一大片空白。
+ * 文字宽度用真实 DOM 量（canvas 量出来的和排版会有零点几像素差，偶尔就出省略号）。
  */
 function foldedBarWidth(): number {
   const bar = document.querySelector<HTMLElement>(".titlebar");
-  if (!bar) return 160;
+  if (!bar) return 168;
   const dot = bar.querySelector<HTMLElement>(".dot");
   const btn = bar.querySelector<HTMLElement>(".title-btn");
   const fold = bar.querySelector<HTMLElement>(".fold");
   const title = bar.querySelector<HTMLElement>(".title");
-  if (!dot || !btn || !fold || !title) return 160;
+  if (!dot || !btn || !fold || !title) return 168;
   const barStyle = getComputedStyle(bar);
   const btnStyle = getComputedStyle(btn);
   const titleStyle = getComputedStyle(title);
   const gap = parseFloat(barStyle.columnGap || "6") || 6;
-  let textWidth = 60;
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.font = `${titleStyle.fontWeight} ${titleStyle.fontSize} ${titleStyle.fontFamily}`;
-    textWidth = ctx.measureText("待办清单").width;
-  }
+
+  const ruler = document.createElement("span");
+  ruler.textContent = "待办清单";
+  ruler.style.position = "absolute";
+  ruler.style.left = "-9999px";
+  ruler.style.top = "0";
+  ruler.style.visibility = "hidden";
+  ruler.style.whiteSpace = "nowrap";
+  ruler.style.fontStyle = titleStyle.fontStyle;
+  ruler.style.fontWeight = titleStyle.fontWeight;
+  ruler.style.fontSize = titleStyle.fontSize;
+  ruler.style.fontFamily = titleStyle.fontFamily;
+  ruler.style.letterSpacing = titleStyle.letterSpacing;
+  bar.appendChild(ruler);
+  const textWidth = ruler.getBoundingClientRect().width;
+  ruler.remove();
+
   const total =
     (parseFloat(barStyle.paddingLeft) || 0)
     + dot.offsetWidth
@@ -331,7 +344,8 @@ function foldedBarWidth(): number {
     + gap
     + fold.offsetWidth
     + (parseFloat(barStyle.paddingRight) || 0);
-  return Math.ceil(total) + 2;
+  // 多留 6px 余量，避免亚像素/字体回退让最后一个字被省略
+  return Math.ceil(total) + 6;
 }
 
 export default function App() {
@@ -442,8 +456,16 @@ export default function App() {
   // 启动时就是收起状态 / 刚切到收起：告诉主进程把窗口收成顶栏那么宽
   useEffect(() => {
     if (!folded) return;
-    const timer = window.setTimeout(() => {
-      void window.todoApi?.setFolded(true, foldedBarWidth());
+    const timer = window.setTimeout(async () => {
+      await window.todoApi?.setFolded(true, foldedBarWidth());
+      // 万一字体回退/亚像素差让标题真的被省略，就按缺的宽度再补一次
+      const title = document.querySelector<HTMLElement>(".frame .title");
+      const bar = document.querySelector<HTMLElement>(".titlebar");
+      if (title && bar && title.scrollWidth > title.clientWidth + 1) {
+        const extra = title.scrollWidth - title.clientWidth;
+        const content = bar.getBoundingClientRect().width;
+        void window.todoApi?.setFolded(true, Math.ceil(content + extra + 6));
+      }
     }, 30);
     return () => window.clearTimeout(timer);
   }, [folded]);
@@ -936,9 +958,9 @@ export default function App() {
         onContextMenu={openHeaderMenu}
       >
         <button
-          className="title-btn no-drag"
+          className={`title-btn${folded ? "" : " no-drag"}`}
           onClick={folded ? undefined : openListMenu}
-          title={folded ? "待办清单" : "切换清单"}
+          title={folded ? "待办清单（拖动这里可挪窗口）" : "切换清单"}
         >
           <span className="dot" style={{ background: list.color }} />
           <span className="title">{folded ? "待办清单" : list.name}</span>

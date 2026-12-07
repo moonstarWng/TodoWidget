@@ -90,7 +90,7 @@ def main():
     group["children"] = [child_a, child_b]
 
     note = make(note_text, stamp(now))
-    note["note"] = "便签内容\n第二行"
+    note["note"] = "便签内容\n第二行\n打开 https://example.com/demo 看看"
 
     image = make("看图任务", stamp(now))
     image_token = "note_images/seed-view.png"

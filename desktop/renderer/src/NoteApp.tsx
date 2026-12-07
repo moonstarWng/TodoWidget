@@ -14,7 +14,7 @@ type Note = {
 };
 
 const NOTE_HASH = window.location.hash.replace(/^#note\//, "");
-const NOTE_ID = decodeURIComponent(NOTE_HASH.split("?")[0]);
+const INITIAL_ID = decodeURIComponent(NOTE_HASH.split("?")[0]);
 const START_PREVIEW = NOTE_HASH.includes("preview=1");
 
 function assetUrl(token: string) {
@@ -36,6 +36,24 @@ function imageTokens(text: string): string[] {
 
 function openImage(token: string) {
   void window.todoApi?.viewImage(token);
+}
+
+const LINK_RE = /https?:\/\/[^\s<>"']+/g;
+
+function linkTokens(text: string): string[] {
+  const found: string[] = [];
+  LINK_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = LINK_RE.exec(text)) !== null) {
+    // 句末标点不算链接的一部分
+    const clean = match[0].replace(/[.,;:!?)\]}'"，。；：！？）】」』]+$/, "");
+    if (clean && !found.includes(clean)) found.push(clean);
+  }
+  return found;
+}
+
+function openLink(url: string) {
+  void window.todoApi?.openExternal(url);
 }
 
 function findItem(state: State, itemId: string): Item | undefined {
@@ -164,6 +182,7 @@ function renderMarkdown(text: string): ReactNode {
 }
 
 export default function NoteApp() {
+  const [noteId, setNoteId] = useState(INITIAL_ID);
   const [note, setNote] = useState<Note | null>(null);
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
@@ -174,6 +193,8 @@ export default function NoteApp() {
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const textRef = useRef("");
   const pinnedRef = useRef(false);
+  const noteIdRef = useRef(INITIAL_ID);
+  const previewRef = useRef(START_PREVIEW);
   const saveTimer = useRef(0);
   const loadedRef = useRef(false);
 
@@ -185,9 +206,62 @@ export default function NoteApp() {
     pinnedRef.current = pinned;
   }, [pinned]);
 
+  // 预热窗被复用时会发 note:activate，切到新的任务 id（不重载页面）
+  function applyActivation(payload: { id: string; preview?: boolean } | null) {
+    if (!payload || !payload.id || payload.id === noteIdRef.current) return;
+    window.clearTimeout(saveTimer.current);
+    const prev = noteIdRef.current;
+    const switchTo = () => {
+      previewRef.current = Boolean(payload.preview);
+      noteIdRef.current = payload.id;
+      setNoteId(payload.id);
+    };
+    if (loadedRef.current) {
+      invoke("set_note", prev, textRef.current).finally(switchTo);
+    } else {
+      switchTo();
+    }
+  }
+
   useEffect(() => {
+    window.todoApi?.onStateChanged((next) => {
+      const item = findItem(next, noteIdRef.current);
+      if (item) setTitle(item.text);
+    });
+    window.todoApi?.onNoteActivate((payload) => applyActivation(payload));
+    window.todoApi?.getNoteActivation()
+      .then((payload) => {
+        if (payload) applyActivation(payload);
+      })
+      .catch(() => undefined);
+    window.todoApi?.onMainFocus(() => {
+      if (!pinnedRef.current) {
+        void saveNow().finally(() => window.todoApi?.closeWindow());
+      }
+    });
+    const beforeUnload = () => {
+      if (loadedRef.current) {
+        invoke("set_note", noteIdRef.current, textRef.current).catch(() => undefined);
+      }
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", beforeUnload);
+      window.clearTimeout(saveTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    noteIdRef.current = noteId;
     let alive = true;
-    invoke<Note>("get_note", NOTE_ID)
+    loadedRef.current = false;
+    setNote(null);
+    setText("");
+    setTitle("");
+    setPinned(false);
+    setError("");
+    setStatus("已保存");
+    invoke<Note>("get_note", noteId)
       .then((result) => {
         if (!alive) return;
         if (!result) {
@@ -199,36 +273,21 @@ export default function NoteApp() {
         setText(result.text || "");
         setTitle(result.title || "");
         setPinned(Boolean(result.pinned));
-        setEditing(!START_PREVIEW);
+        setEditing(!previewRef.current);
       })
       .catch((err) => {
         if (alive) setError(`加载便签失败：${(err as Error).message}`);
       });
-    window.todoApi?.onStateChanged((next) => {
-      const item = findItem(next, NOTE_ID);
-      if (item) setTitle(item.text);
-    });
-    window.todoApi?.onMainFocus(() => {
-      if (!pinnedRef.current) {
-        void saveNow().finally(() => window.todoApi?.closeWindow());
-      }
-    });
-    const beforeUnload = () => {
-      if (loadedRef.current) invoke("set_note", NOTE_ID, textRef.current).catch(() => undefined);
-    };
-    window.addEventListener("beforeunload", beforeUnload);
     return () => {
       alive = false;
-      window.removeEventListener("beforeunload", beforeUnload);
-      window.clearTimeout(saveTimer.current);
     };
-  }, []);
+  }, [noteId]);
 
   async function saveNow() {
     window.clearTimeout(saveTimer.current);
     setStatus("保存中…");
     try {
-      await invoke("set_note", NOTE_ID, textRef.current);
+      await invoke("set_note", noteIdRef.current, textRef.current);
       setStatus("已保存");
     } catch (err) {
       setStatus("保存失败");
@@ -241,7 +300,7 @@ export default function NoteApp() {
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(async () => {
       try {
-        await invoke("set_note", NOTE_ID, value);
+        await invoke("set_note", noteIdRef.current, value);
         setStatus("已保存");
       } catch (err) {
         setStatus("保存失败");
@@ -258,7 +317,7 @@ export default function NoteApp() {
     const next = !pinned;
     setPinned(next);
     try {
-      await invoke("set_note_meta", NOTE_ID, { pinned: next });
+      await invoke("set_note_meta", noteIdRef.current, { pinned: next });
     } catch (err) {
       setError(`保存钉住状态失败：${(err as Error).message}`);
     }
@@ -348,6 +407,7 @@ export default function NoteApp() {
   }
 
   const images = imageTokens(text);
+  const links = linkTokens(text);
 
   return (
     <div className="note-frame">
@@ -382,6 +442,23 @@ export default function NoteApp() {
               onPaste={onPaste}
               placeholder="写点什么… 支持 **粗体**、`代码`、- 列表、![](图片)"
             />
+            {links.length ? (
+              <div className="note-links">
+                <span className="note-links-label">链接</span>
+                {links.map((url) => (
+                  <button
+                    key={url}
+                    className="note-link"
+                    title={url}
+                    onClick={() => openLink(url)}
+                  >
+                    {url.length > 52
+                      ? `${url.slice(0, 40)}…${url.slice(-8)}`
+                      : url}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {images.length ? (
               <div className="note-images">
                 <span className="note-images-label">图片</span>

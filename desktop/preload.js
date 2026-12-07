@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld("todoApi", {
   openThemeEditor: (payload) => ipcRenderer.invoke("window:open-theme-editor", payload),
   getThemePayload: () => ipcRenderer.invoke("theme:payload"),
   getSnapshot: () => ipcRenderer.invoke("state:snapshot"),
+  getNoteActivation: () => ipcRenderer.invoke("note:activation"),
+  onNoteActivate: (callback) => ipcRenderer.on("note:activate", (_event, payload) => callback(payload)),
   onThemePayload: (callback) => ipcRenderer.on("theme:payload", (_event, payload) => callback(payload)),
   openManager: () => ipcRenderer.invoke("window:open-manager"),
   openNote: (itemId) => ipcRenderer.invoke("window:open-note", itemId),

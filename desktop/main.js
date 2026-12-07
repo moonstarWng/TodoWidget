@@ -194,6 +194,10 @@ let rpc = null;
 let dataDir = "";
 const noteWindows = new Map();
 const noteTimers = new Map();
+let warmNoteWindow = null;
+let warmNoteTimer = null;
+let appHidden = false;
+const pendingActivations = new Map();
 let imageViewer = null;
 let themeEditorWindow = null;
 let themeEditorPayload = null;
@@ -422,8 +426,10 @@ function applyFolded(value, width) {
 function showWindow() {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
+  appHidden = false;
   mainWindow.show();
   mainWindow.focus();
+  scheduleWarmNote(800);
 }
 
 function quitApp() {
@@ -790,7 +796,92 @@ function scheduleNoteGeometry(itemId, win) {
   }, 500));
 }
 
+/**
+ * 便签窗口的公共参数（正式开窗和预热窗都用这一套）
+ * @param {object} bounds 位置和大小
+ */
+function noteWindowOptions(bounds) {
+  return {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: false,
+    alwaysOnTop: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  };
+}
+
+/**
+ * 把便签窗口登记进 noteWindows，并接上几何保存
+ * @param {string} itemId 任务 id
+ * @param {BrowserWindow} win 窗口
+ */
+function registerNoteWindow(itemId, win) {
+  noteWindows.set(itemId, win);
+  win.on("move", () => scheduleNoteGeometry(itemId, win));
+  win.on("resize", () => scheduleNoteGeometry(itemId, win));
+  win.on("closed", () => {
+    noteWindows.delete(itemId);
+    clearTimeout(noteTimers.get(itemId));
+    noteTimers.delete(itemId);
+    scheduleWarmNote(600);
+  });
+}
+
+/**
+ * 提前把便签窗口的渲染进程拉起来（隐藏），双击时直接显示，不用等进程启动
+ */
+function createWarmNoteWindow() {
+  if (quitting || appHidden || !app.isReady()) return;
+  if (warmNoteWindow && !warmNoteWindow.isDestroyed()) return;
+  const area = screen.getPrimaryDisplay().workArea;
+  const win = new BrowserWindow(noteWindowOptions({
+    x: area.x + 80,
+    y: area.y + 80,
+    width: 448,
+    height: 368,
+  }));
+  win.setMenuBarVisibility(false);
+  win.setMenu(null);
+  warmNoteWindow = win;
+  win.on("closed", () => {
+    if (warmNoteWindow === win) warmNoteWindow = null;
+  });
+  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const loaded = devUrl
+    ? win.loadURL(devUrl + "#note/__warm__")
+    : win.loadFile(index, { hash: "note/__warm__" });
+  loaded.catch((err) => log("load warm note failed:", err.message));
+}
+
+/**
+ * 过一会儿再预热一个便签窗口（当前没有预热窗时）
+ * @param {number} delay 延迟毫秒
+ */
+function scheduleWarmNote(delay = 800) {
+  clearTimeout(warmNoteTimer);
+  warmNoteTimer = setTimeout(() => {
+    if (!appHidden && !quitting) createWarmNoteWindow();
+  }, delay);
+}
+
 function openNoteWindow(itemId) {
+  const openedAt = Date.now();
   const existing = noteWindows.get(itemId);
   if (existing && !existing.isDestroyed()) {
     existing.show();
@@ -819,38 +910,36 @@ function openNoteWindow(itemId) {
     x: Math.max(area.x + 4, Math.min(wanted.x - SHADOW_MARGIN, area.x + area.width - width - 4)),
     y: Math.max(area.y + 4, Math.min(wanted.y - SHADOW_MARGIN, area.y + area.height - height - 4)),
   };
-  const win = new BrowserWindow({
-    x: pos.x,
-    y: pos.y,
-    width,
-    height,
-    frame: false,
-    transparent: true,
-    backgroundColor: "#00000000",
-    hasShadow: false,
-    resizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    show: false,
-    alwaysOnTop: true,
-    webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-    },
-  });
+
+  // 有预热窗就直接用：渲染进程已经在跑了，双击后马上能显示
+  const warm = warmNoteWindow;
+  if (warm && !warm.isDestroyed()) {
+    warmNoteWindow = null;
+    warm.setBounds({ x: pos.x, y: pos.y, width, height });
+    registerNoteWindow(itemId, warm);
+    const payload = { id: itemId, preview: process.env.TODO_NOTE_PREVIEW === "1" };
+    pendingActivations.set(warm.webContents.id, payload);
+    const activate = () => {
+      if (warm.isDestroyed()) return;
+      warm.webContents.send("note:activate", payload);
+      const hash = "#note/" + encodeURIComponent(itemId);
+      warm.webContents.executeJavaScript(
+        `history.replaceState(null, "", ${JSON.stringify(hash)})`
+      ).catch(() => undefined);
+    };
+    if (warm.webContents.isLoading()) warm.webContents.once("did-finish-load", activate);
+    else activate();
+    warm.show();
+    warm.focus();
+    log("note window shown (warm):", itemId, Date.now() - openedAt, "ms");
+    scheduleWarmNote(1000);
+    return;
+  }
+
+  const win = new BrowserWindow(noteWindowOptions({ x: pos.x, y: pos.y, width, height }));
   win.setMenuBarVisibility(false);
   win.setMenu(null);
-  noteWindows.set(itemId, win);
-  win.on("move", () => scheduleNoteGeometry(itemId, win));
-  win.on("resize", () => scheduleNoteGeometry(itemId, win));
-  win.on("closed", () => {
-    noteWindows.delete(itemId);
-    clearTimeout(noteTimers.get(itemId));
-    noteTimers.delete(itemId);
-  });
+  registerNoteWindow(itemId, win);
   const index = path.join(__dirname, "dist-renderer", "index.html");
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   const suffix = process.env.TODO_NOTE_PREVIEW === "1" ? "?preview=1" : "";
@@ -863,6 +952,7 @@ function openNoteWindow(itemId) {
   }
   win.once("ready-to-show", () => {
     if (!win.isDestroyed()) win.show();
+    log("note window shown:", itemId, Date.now() - openedAt, "ms");
   });
 }
 
@@ -871,6 +961,9 @@ function closeNoteWindows() {
     if (!win.isDestroyed()) win.close();
   }
   noteWindows.clear();
+  if (warmNoteWindow && !warmNoteWindow.isDestroyed()) warmNoteWindow.close();
+  warmNoteWindow = null;
+  clearTimeout(warmNoteTimer);
   closeImageViewer();
 }
 
@@ -1027,6 +1120,7 @@ async function start() {
   log("backend ready, lists:", state.lists.length, "version:", state.version);
   createWindow(state);
   createTray();
+  scheduleWarmNote(1200);
   if (process.env.TODO_OPEN_SETTINGS === "1") {
     setTimeout(openSettingsWindow, 800);
   }
@@ -1091,7 +1185,10 @@ ipcMain.handle("window:minimize", (event) => {
 ipcMain.handle("window:hide", (event) => {
   const win = windowOf(event);
   if (!win) return;
-  if (win === mainWindow) closeNoteWindows();
+  if (win === mainWindow) {
+    appHidden = true;
+    closeNoteWindows();
+  }
   win.hide();
   if (win === mainWindow && settingsWindow) settingsWindow.hide();
   if (win === mainWindow && managerWindow) managerWindow.hide();
@@ -1200,6 +1297,12 @@ ipcMain.handle("window:open-theme-editor", (_event, payload) => {
 });
 
 ipcMain.handle("theme:payload", () => themeEditorPayload);
+
+ipcMain.handle("note:activation", (event) => {
+  const payload = pendingActivations.get(event.sender.id) || null;
+  pendingActivations.delete(event.sender.id);
+  return payload;
+});
 
 ipcMain.handle("state:snapshot", () => cachedState);
 
