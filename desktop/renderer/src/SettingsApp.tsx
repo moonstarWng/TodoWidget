@@ -175,8 +175,8 @@ function SortPanel(props: { state: State; run: RunFn }) {
   );
 }
 
-function WindowPanel(props: { state: State; run: RunFn }) {
-  const { state, run } = props;
+function WindowPanel(props: { state: State; run: RunFn; onReset: () => void }) {
+  const { state, run, onReset } = props;
   const topmost = Boolean(state.conf.topmost);
   const locked = Boolean(state.conf.resize_locked);
   const foldedHeight = String(state.conf.folded_height || 40);
@@ -251,6 +251,13 @@ function WindowPanel(props: { state: State; run: RunFn }) {
       <button className="ghost" onClick={() => invoke("open_data_dir")}>
         打开数据目录
       </button>
+      <h3>恢复默认配置</h3>
+      <p className="note">
+        主题、配色、排序、窗口位置和大小都回到初始值；任务和清单数据不会删除。
+      </p>
+      <button className="ghost danger" onClick={onReset}>
+        全部恢复默认配置
+      </button>
     </>
   );
 }
@@ -324,6 +331,7 @@ export default function SettingsApp() {
   const [state, setState] = useState<State | null>(null);
   const [tab, setTab] = useState("look");
   const [error, setError] = useState("");
+  const [resetConfirm, setResetConfirm] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -406,7 +414,13 @@ export default function SettingsApp() {
               />
             ) : null}
             {tab === "sort" ? <SortPanel state={state} run={run} /> : null}
-            {tab === "window" ? <WindowPanel state={state} run={run} /> : null}
+            {tab === "window" ? (
+              <WindowPanel
+                state={state}
+                run={run}
+                onReset={() => setResetConfirm(true)}
+              />
+            ) : null}
             {tab === "about" ? <AboutPanel state={state} /> : null}
             <div className="settings-tail" />
           </div>
@@ -414,6 +428,34 @@ export default function SettingsApp() {
       ) : (
         <div className="settings-loading">{error || "加载中…"}</div>
       )}
+      {resetConfirm ? (
+        <div
+          className="dialog-mask"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setResetConfirm(false);
+          }}
+        >
+          <div className="dialog">
+            <div className="dialog-title">恢复默认配置</div>
+            <div className="dialog-msg">
+              主题、配色、排序、窗口位置和大小都会回到初始值；任务和清单数据不会删除。
+            </div>
+            <div className="dialog-actions">
+              <button className="ghost" onClick={() => setResetConfirm(false)}>取消</button>
+              <button
+                className="primary danger"
+                autoFocus
+                onClick={() => {
+                  setResetConfirm(false);
+                  void run("reset_conf");
+                }}
+              >
+                恢复默认
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

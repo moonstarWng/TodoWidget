@@ -19,7 +19,7 @@ from todowidget.version import APP_VERSION
 from .backend import WebBackend
 
 ALLOWED = {
-    "ping", "bootstrap", "state", "set_conf",
+    "ping", "bootstrap", "state", "set_conf", "reset_conf",
     "select_list", "cycle_list", "add_list", "rename_list", "delete_list",
     "set_list_hidden", "restore_list", "purge_list",
     "add_item", "set_text", "toggle_item", "set_open", "set_all_open",

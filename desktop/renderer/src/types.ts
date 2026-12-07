@@ -31,6 +31,7 @@ export type Skin = {
   zoom?: number;
   offset?: number[];
   scrim?: string;
+  glass?: boolean;
 };
 
 export type UpdateStatus = {

@@ -125,6 +125,10 @@ GRADIENTS = {
                   angle="vertical", accent="#ffc46b", fg="#ffeed6"),
     "dusk": dict(name="暮色", start="#1a1a22", end="#2e2a3d",
                  angle="diagonal", accent="#a58cff", fg="#e8e4ff"),
+    # 液态玻璃: 浅色柔和渐变 + 磨砂膜 + 多个光斑, 文字用深色
+    "liquid_glass": dict(name="液态玻璃", start="#dbeafe", end="#ede9fe",
+                         angle="diagonal", accent="#5b8cff", fg="#1f2333",
+                         glass=True, scrim="frost"),
 }
 
 THEME_NAMES = (("dark", "深色"), ("light", "浅色"),

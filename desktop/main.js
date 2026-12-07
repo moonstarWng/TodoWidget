@@ -1148,6 +1148,12 @@ ipcMain.handle("rpc", async (event, method, ...args) => {
       method === "bootstrap" ? 60000 : 30000);
     if (result && Array.isArray(result.lists)) cachedState = result;
     if (mainWindow && result && result.conf) mainWindow.__conf = result.conf;
+    if (method === "reset_conf" && result && result.conf && mainWindow) {
+      // 配置重置后把窗口也摆回默认：展开、大小回到默认、置顶按默认来
+      applyFolded(false);
+      mainWindow.setAlwaysOnTop(Boolean(result.conf.topmost));
+      closeThemeEditorWindow();
+    }
     if (!NO_BROADCAST.has(method)) broadcastState(event.sender, result);
     return result;
   } catch (err) {

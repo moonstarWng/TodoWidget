@@ -920,9 +920,23 @@ export default function App() {
       opacity: 1 - Math.min(0.6, Number(skin.alpha) || 0),
     };
   } else if (skin && skin.mode === "gradient") {
-    skinStyle = {
-      backgroundImage: `linear-gradient(${cssGradientAngle(skin.angle)}, ${skin.start}, ${skin.end})`,
-    };
+    const start = String(skin.start || "#17181d");
+    const end = String(skin.end || "#2a2a40");
+    if (skin.glass) {
+      // 液态玻璃: 底色渐变上再叠几团高光/色斑, 配合磨砂膜有玻璃感
+      skinStyle = {
+        backgroundImage:
+          `radial-gradient(circle at 14% 16%, rgba(120,190,255,.55) 0%, rgba(120,190,255,0) 44%),`
+          + ` radial-gradient(circle at 86% 12%, rgba(196,151,255,.5) 0%, rgba(196,151,255,0) 46%),`
+          + ` radial-gradient(circle at 68% 92%, rgba(134,239,172,.38) 0%, rgba(134,239,172,0) 50%),`
+          + ` radial-gradient(circle at 24% 78%, rgba(255,255,255,.6) 0%, rgba(255,255,255,0) 38%),`
+          + ` linear-gradient(${cssGradientAngle(skin.angle)}, ${start}, ${end})`,
+      };
+    } else {
+      skinStyle = {
+        backgroundImage: `linear-gradient(${cssGradientAngle(skin.angle)}, ${start}, ${end})`,
+      };
+    }
   }
   const frameClasses = ["frame"];
   if (folded) frameClasses.push("folded");
@@ -951,7 +965,7 @@ export default function App() {
     >
       {skinStyle ? <div className="skin-layer" style={skinStyle} /> : null}
       {skinStyle ? (
-        <div className={`skin-scrim${skin?.scrim === "off" ? " off" : ""}`} />
+        <div className={`skin-scrim${skin?.scrim === "off" ? " off" : ""}${skin?.glass ? " glass" : ""}`} />
       ) : null}
       <div
         className="titlebar drag"

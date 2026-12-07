@@ -122,6 +122,15 @@ class WebBackend:
             self.save_conf()
         return self.state()
 
+    def reset_conf(self):
+        """全部恢复默认配置（主题/排序/窗口/自定义配色/收藏），任务数据不动"""
+        self.conf = dict(CONF_DEFAULTS)
+        # 默认值里的列表是共享对象，重置时换成各自的空列表
+        self.conf["themes"] = []
+        self.conf["favorites"] = []
+        self.save_conf()
+        return self.state()
+
     # ---------------- 配色 ----------------
     def custom_themes(self):
         """配置里的自定义配色列表"""
@@ -172,7 +181,9 @@ class WebBackend:
             return {"mode": "gradient", "start": grad.get("start"),
                     "end": grad.get("end"), "angle": grad.get("angle"),
                     "alpha": float(grad.get("alpha") or 0.0),
-                    "accent": grad.get("accent"), "fg": grad.get("fg")}
+                    "accent": grad.get("accent"), "fg": grad.get("fg"),
+                    "glass": bool(grad.get("glass")),
+                    "scrim": grad.get("scrim") or "off"}
         custom = self.custom_theme()
         if custom is None:
             return None
@@ -374,7 +385,8 @@ class WebBackend:
         if skin["mode"] == "gradient":
             data.update(start=skin.get("start"), end=skin.get("end"),
                         angle=skin.get("angle") or "vertical",
-                        scrim="off")
+                        glass=bool(skin.get("glass")),
+                        scrim=skin.get("scrim") or "off")
         else:
             custom = skin.get("custom") or {}
             data.update(url=self.image_data_url(skin.get("path") or ""),

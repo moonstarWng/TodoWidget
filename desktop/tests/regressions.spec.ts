@@ -601,3 +601,73 @@ test("便签回车自动续有序/无序列表", async () => {
     await closeApp(h);
   }
 });
+
+test("全部恢复默认配置：设置回默认、数据还在", async () => {
+  const h = await launchApp();
+  try {
+    await setConf(h.page, {
+      theme: "light",
+      show_stat: false,
+      sort_mode_pending: "time",
+      themes: [{ id: "keepme", name: "临时配色", mode: "solid", bg: "#123456" }],
+      favorites: ["dark"],
+    });
+    await h.page.reload();
+    await h.page.waitForSelector(".frame");
+    await h.page.evaluate(async () => (window as any).todoApi.openSettings());
+    const settings = await waitForWindow(h.app, "#settings");
+    await settings.waitForSelector(".settings-frame");
+    await settings.locator(".settings-tab", { hasText: "窗口" }).click();
+    await settings.locator("button.ghost.danger", { hasText: "全部恢复默认配置" }).click();
+    await settings.locator(".dialog .primary.danger", { hasText: "恢复默认" }).click();
+
+    await expect
+      .poll(async () => {
+        const state = await getState(h.page);
+        return {
+          theme: state.conf.theme,
+          showStat: state.conf.show_stat,
+          sort: state.conf.sort_mode_pending,
+          themes: (state.conf.themes as any[]).length,
+          favorites: (state.conf.favorites as any[]).length,
+          lists: state.lists.length,
+        };
+      })
+      .toEqual({
+        theme: "dark",
+        showStat: true,
+        sort: "manual",
+        themes: 0,
+        favorites: 0,
+        lists: 2,
+      });
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("液态玻璃配色有渐变光斑和磨砂膜", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.evaluate(async () => (window as any).todoApi.openSettings());
+    const settings = await waitForWindow(h.app, "#settings");
+    await settings.waitForSelector(".settings-frame");
+    await settings.locator('.theme-cell[title^="液态玻璃"]').click();
+    await expect
+      .poll(async () => (await getState(h.page)).conf.theme)
+      .toBe("gradient:liquid_glass");
+    await expect(h.page.locator(".skin-layer")).toHaveCount(1);
+    const info = await h.page.evaluate(() => {
+      const layer = document.querySelector(".skin-layer") as HTMLElement;
+      const scrim = document.querySelector(".skin-scrim") as HTMLElement;
+      return {
+        image: getComputedStyle(layer).backgroundImage,
+        scrimOff: scrim ? scrim.classList.contains("off") : true,
+      };
+    });
+    expect(info.image).toContain("radial-gradient");
+    expect(info.scrimOff).toBe(false);
+  } finally {
+    await closeApp(h);
+  }
+});
