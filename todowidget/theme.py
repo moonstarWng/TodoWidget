@@ -148,6 +148,22 @@ GRADIENTS = {
     "glass_night": dict(name="玻璃·夜蓝", start="#1f2a44", end="#3a2f5e",
                         angle="diagonal", accent="#7aa2f7", fg="#e6ecff",
                         glass=True, clear=True, tint=0.5, scrim="clear"),
+    # 磨砂玻璃: 不透明，磨砂膜更厚，像磨砂玻璃板
+    "frost_blue": dict(name="磨砂·雾蓝", start="#b9d6ff", end="#d9c9ff",
+                       angle="diagonal", accent="#4f7fe8", fg="#1c2333",
+                       glass=True, frosted=True, scrim="frost"),
+    "frost_rose": dict(name="磨砂·藕粉", start="#ffd1e0", end="#ffe3c7",
+                       angle="diagonal", accent="#e0638c", fg="#2a1a20",
+                       glass=True, frosted=True, scrim="frost"),
+    "frost_mint": dict(name="磨砂·薄荷", start="#c9f7e4", end="#d5f0ff",
+                       angle="diagonal", accent="#12a594", fg="#12261f",
+                       glass=True, frosted=True, scrim="frost"),
+    "frost_sand": dict(name="磨砂·暖沙", start="#ffe8c7", end="#f5d6b0",
+                       angle="diagonal", accent="#c98a3c", fg="#2a2016",
+                       glass=True, frosted=True, scrim="frost"),
+    "frost_night": dict(name="磨砂·夜幕", start="#2a3350", end="#3d3163",
+                        angle="diagonal", accent="#7aa2f7", fg="#e8ecff",
+                        glass=True, frosted=True, scrim="frost"),
 }
 
 THEME_NAMES = (("dark", "深色"), ("light", "浅色"),

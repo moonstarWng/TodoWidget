@@ -33,6 +33,7 @@ export type Skin = {
   scrim?: string;
   glass?: boolean;
   clear?: boolean;
+  frosted?: boolean;
   tint?: number;
 };
 

@@ -82,25 +82,26 @@ button {
   pointer-events: none;
   background: color-mix(in srgb, var(--bg) 58%, transparent);
   backdrop-filter: blur(10px) saturate(1.06);
-  -webkit-backdrop-filter: blur(10px) saturate(1.06);
 }
 .skin-scrim.off {
   background: transparent;
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 /* 液态玻璃: 磨砂更透一点, 让底下的色斑透出来 */
 .skin-scrim.glass {
   background: color-mix(in srgb, var(--bg) 28%, transparent);
   backdrop-filter: blur(16px) saturate(1.35);
-  -webkit-backdrop-filter: blur(16px) saturate(1.35);
 }
 /* 透明液态玻璃: 窗口本身透明, 只压一层很淡的膜 */
 .frame.glass-clear { background: transparent; border-color: rgba(255, 255, 255, .35); }
 .skin-scrim.clear {
   background: color-mix(in srgb, var(--bg) 10%, transparent);
   backdrop-filter: blur(18px) saturate(1.25);
-  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+}
+/* 磨砂玻璃: 膜更厚更糊 */
+.skin-scrim.frosted {
+  background: color-mix(in srgb, var(--bg) 42%, transparent);
+  backdrop-filter: blur(28px) saturate(1.12);
 }
 .titlebar, .progress, .tabs, .rows, .footer { position: relative; z-index: 1; }
 .frame.skin-on .titlebar,

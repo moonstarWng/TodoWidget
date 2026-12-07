@@ -704,3 +704,33 @@ test("透明液态玻璃和几个玻璃配色都在，窗口是半透明的", as
     await closeApp(h);
   }
 });
+
+test("磨砂液态玻璃配色有更厚的磨砂膜", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.evaluate(async () => (window as any).todoApi.openSettings());
+    const settings = await waitForWindow(h.app, "#settings");
+    await settings.waitForSelector(".settings-frame");
+    const state = await getState(h.page);
+    const names = (state.theme_swatches as any[])
+      .map((item) => String(item.name))
+      .filter((name) => name.startsWith("磨砂·"));
+    expect(names).toEqual(expect.arrayContaining(["磨砂·雾蓝", "磨砂·藕粉", "磨砂·薄荷", "磨砂·暖沙", "磨砂·夜幕"]));
+
+    await settings.locator('.theme-cell[title^="磨砂·雾蓝"]').click();
+    await expect
+      .poll(async () => (await getState(h.page)).conf.theme)
+      .toBe("gradient:frost_blue");
+    const info = await h.page.evaluate(() => {
+      const scrim = document.querySelector(".skin-scrim") as HTMLElement;
+      return {
+        className: scrim.className,
+        blur: getComputedStyle(scrim).backdropFilter,
+      };
+    });
+    expect(info.className).toContain("frosted");
+    expect(info.blur).toContain("blur(28px)");
+  } finally {
+    await closeApp(h);
+  }
+});

@@ -984,7 +984,7 @@ export default function App() {
     >
       {skinStyle ? <div className="skin-layer" style={skinStyle} /> : null}
       {skinStyle ? (
-        <div className={`skin-scrim${skin?.scrim === "off" ? " off" : ""}${skin?.clear ? " clear" : skin?.glass ? " glass" : ""}`} />
+        <div className={`skin-scrim${skin?.scrim === "off" ? " off" : ""}${skin?.clear ? " clear" : skin?.glass ? " glass" : ""}${skin?.frosted ? " frosted" : ""}`} />
       ) : null}
       <div
         className="titlebar drag"

@@ -184,6 +184,7 @@ class WebBackend:
                     "accent": grad.get("accent"), "fg": grad.get("fg"),
                     "glass": bool(grad.get("glass")),
                     "clear": bool(grad.get("clear")),
+                    "frosted": bool(grad.get("frosted")),
                     "tint": float(grad.get("tint") or 0.55),
                     "scrim": grad.get("scrim") or "off"}
         custom = self.custom_theme()
@@ -389,6 +390,7 @@ class WebBackend:
                         angle=skin.get("angle") or "vertical",
                         glass=bool(skin.get("glass")),
                         clear=bool(skin.get("clear")),
+                        frosted=bool(skin.get("frosted")),
                         tint=float(skin.get("tint") or 0.55),
                         scrim=skin.get("scrim") or "off")
         else:
