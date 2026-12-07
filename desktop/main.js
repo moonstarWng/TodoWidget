@@ -423,12 +423,26 @@ function applyFolded(value, width) {
   }
 }
 
+/**
+ * 把窗口重新提到「置顶窗口」的最上面。
+ * Windows 上别的置顶窗口（比如老版）可能压在我们上面，show/focus 后抬一次更稳。
+ * @param {BrowserWindow} win 要抬的窗口
+ */
+function raiseTopmost(win) {
+  if (!win || win.isDestroyed()) return;
+  const topmost = Boolean((mainWindow && mainWindow.__conf) ? mainWindow.__conf.topmost : true);
+  if (!topmost) return;
+  win.setAlwaysOnTop(true, "screen-saver");
+  win.moveTop();
+}
+
 function showWindow() {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   appHidden = false;
   mainWindow.show();
   mainWindow.focus();
+  raiseTopmost(mainWindow);
   scheduleWarmNote(800);
 }
 
@@ -527,6 +541,7 @@ function createWindow(state) {
   }
   mainWindow.once("ready-to-show", () => {
     mainWindow.show();
+    raiseTopmost(mainWindow);
     if (foldedStart) mainWindow.webContents.send("folded-changed", true);
   });
   mainWindow.webContents.on("did-fail-load", (_e, code, desc) => {
@@ -560,6 +575,7 @@ function openSettingsWindow() {
     fullscreenable: false,
     skipTaskbar: true,
     show: false,
+    alwaysOnTop: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -581,7 +597,12 @@ function openSettingsWindow() {
       log("load settings failed:", err.message));
   }
   settingsWindow.once("ready-to-show", () => {
-    if (settingsWindow) settingsWindow.show();
+    if (settingsWindow) {
+      const topmost = Boolean(mainWindow && mainWindow.__conf ? mainWindow.__conf.topmost : true);
+      settingsWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
+      settingsWindow.show();
+      if (topmost) settingsWindow.moveTop();
+    }
   });
   settingsWindow.on("closed", () => {
     settingsWindow = null;
@@ -632,6 +653,7 @@ function openThemeEditorWindow(payload) {
     fullscreenable: false,
     skipTaskbar: true,
     show: false,
+    alwaysOnTop: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -651,7 +673,12 @@ function openThemeEditorWindow(payload) {
       log("load theme editor failed:", err.message));
   }
   themeEditorWindow.once("ready-to-show", () => {
-    if (themeEditorWindow) themeEditorWindow.show();
+    if (themeEditorWindow) {
+      const topmost = Boolean(mainWindow && mainWindow.__conf ? mainWindow.__conf.topmost : true);
+      themeEditorWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
+      themeEditorWindow.show();
+      if (topmost) themeEditorWindow.moveTop();
+    }
   });
   themeEditorWindow.on("closed", () => {
     themeEditorWindow = null;
@@ -719,6 +746,7 @@ function openManagerWindow() {
     fullscreenable: false,
     skipTaskbar: true,
     show: false,
+    alwaysOnTop: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -738,7 +766,12 @@ function openManagerWindow() {
       .catch((err) => log("load manager failed:", err.message));
   }
   managerWindow.once("ready-to-show", () => {
-    if (managerWindow) managerWindow.show();
+    if (managerWindow) {
+      const topmost = Boolean(mainWindow && mainWindow.__conf ? mainWindow.__conf.topmost : true);
+      managerWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
+      managerWindow.show();
+      if (topmost) managerWindow.moveTop();
+    }
   });
   managerWindow.on("closed", () => {
     managerWindow = null;
@@ -931,6 +964,8 @@ function openNoteWindow(itemId) {
     else activate();
     warm.show();
     warm.focus();
+    warm.setAlwaysOnTop(true, "screen-saver");
+    warm.moveTop();
     log("note window shown (warm):", itemId, Date.now() - openedAt, "ms");
     scheduleWarmNote(1000);
     return;
@@ -951,7 +986,11 @@ function openNoteWindow(itemId) {
       .catch((err) => log("load note failed:", err.message));
   }
   win.once("ready-to-show", () => {
-    if (!win.isDestroyed()) win.show();
+    if (!win.isDestroyed()) {
+      win.setAlwaysOnTop(true, "screen-saver");
+      win.show();
+      win.moveTop();
+    }
     log("note window shown:", itemId, Date.now() - openedAt, "ms");
   });
 }
@@ -1056,7 +1095,11 @@ function openImageViewer(relPath) {
       .catch((err) => log("load viewer failed:", err.message));
   }
   win.once("ready-to-show", () => {
-    if (!win.isDestroyed()) win.show();
+    if (!win.isDestroyed()) {
+      win.setAlwaysOnTop(true, "screen-saver");
+      win.show();
+      win.moveTop();
+    }
   });
 }
 
@@ -1151,7 +1194,8 @@ ipcMain.handle("rpc", async (event, method, ...args) => {
     if (method === "reset_conf" && result && result.conf && mainWindow) {
       // 配置重置后把窗口也摆回默认：展开、大小回到默认、置顶按默认来
       applyFolded(false);
-      mainWindow.setAlwaysOnTop(Boolean(result.conf.topmost));
+      mainWindow.setAlwaysOnTop(Boolean(result.conf.topmost), result.conf.topmost ? "screen-saver" : "normal");
+      if (result.conf.topmost) mainWindow.moveTop();
       closeThemeEditorWindow();
     }
     if (!NO_BROADCAST.has(method)) broadcastState(event.sender, result);
@@ -1316,7 +1360,9 @@ ipcMain.handle("window:quit", quitApp);
 
 ipcMain.handle("window:topmost", (event, value) => {
   const win = windowOf(event);
-  if (win) win.setAlwaysOnTop(Boolean(value));
+  if (!win) return;
+  win.setAlwaysOnTop(Boolean(value), value ? "screen-saver" : "normal");
+  if (value) win.moveTop();
 });
 
 ipcMain.handle("window:folded", (event, value, width) => {
