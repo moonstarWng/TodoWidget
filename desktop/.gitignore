@@ -7,3 +7,4 @@ build-backend/
 *.log
 test-results/
 playwright-report/
+.shots/

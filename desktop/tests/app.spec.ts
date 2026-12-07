@@ -88,7 +88,7 @@ test("折叠 / 展开改窗口高度", async () => {
 test("手动模式拖拽排序生效", async () => {
   const h = await launchApp();
   try {
-    await setConf(h.page, { sort_mode: "manual" });
+    await setConf(h.page, { sort_mode_pending: "manual" });
     await h.page.reload();
     await h.page.waitForSelector(".frame");
     await h.page.waitForTimeout(400);
@@ -307,10 +307,12 @@ test("新建自定义配色并立即生效", async () => {
     const settings = await waitForWindow(h.app, "#settings");
     await settings.waitForSelector(".settings-frame");
     await settings.locator("button.ghost", { hasText: "新建配色" }).click();
-    await settings.locator(".editor").waitFor();
-    await settings.locator('.editor-field input[type="text"]').first().fill("测试配色");
-    await settings.locator(".editor .primary", { hasText: "保存" }).click();
-    await expect(settings.locator(".editor")).toHaveCount(0);
+    const editor = await waitForWindow(h.app, "#theme");
+    await editor.waitForSelector(".theme-frame");
+    await expect(editor.locator(".theme-tab")).toHaveCount(3);
+    await editor.locator(".theme-text").fill("测试配色");
+    await editor.locator(".theme-btn.primary", { hasText: "保存" }).click();
+    await expect.poll(() => editor.isClosed(), { timeout: 8000 }).toBe(true);
 
     const state = await getState(h.page);
     expect(state.conf.themes.length).toBe(1);

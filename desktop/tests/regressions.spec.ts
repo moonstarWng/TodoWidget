@@ -205,3 +205,147 @@ test("换配色时主窗口不会跳回旧位置", async () => {
     await closeApp(h);
   }
 });
+
+test("收起后窗口跟着变窄，标题不省略", async () => {
+  const h = await launchApp();
+  try {
+    const mainWin = await h.app.browserWindow(h.page);
+    const before = await mainWin.evaluate((win) => win.getBounds());
+    await h.page.locator(".fold").click();
+    await expect
+      .poll(async () => (await mainWin.evaluate((win) => win.getBounds())).width)
+      .toBeLessThan(before.width * 0.7);
+    const title = h.page.locator(".title");
+    await expect(title).toHaveText("待办清单");
+    const metrics = await title.evaluate((el) => ({
+      scroll: (el as HTMLElement).scrollWidth,
+      client: (el as HTMLElement).clientWidth,
+    }));
+    expect(metrics.scroll).toBeLessThanOrEqual(metrics.client + 1);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("手动排序模式下双击行任意位置都能打开便签", async () => {
+  const h = await launchApp();
+  try {
+    await setConf(h.page, { sort_mode_pending: "manual" });
+    await h.page.reload();
+    await h.page.waitForSelector(".frame");
+    await h.page.waitForTimeout(400);
+    const row = rowByText(h.page, h.seed.todayText);
+    const box = await row.boundingBox();
+    expect(box).toBeTruthy();
+    if (!box) return;
+    const promise = h.app.waitForEvent("window", { timeout: 15000 });
+    await h.page.mouse.dblclick(box.x + box.width - 40, box.y + box.height / 2);
+    const note = await promise;
+    await note.waitForSelector(".note-frame");
+    await expect(note.locator(".note-head .note-title")).toHaveText(h.seed.todayText);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("清单管理可以新建清单", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.evaluate(async () => (window as any).todoApi.openManager());
+    const manager = await waitForWindow(h.app, "#manage");
+    await manager.waitForSelector(".manager-frame");
+    await manager.locator(".manager-foot .primary").click();
+    await manager.locator(".dialog-input").fill("新建的清单");
+    await manager.locator(".dialog .primary").click();
+    await expect
+      .poll(async () => (await getState(h.page)).lists.some((item: any) => item.name === "新建的清单"))
+      .toBe(true);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("清单管理批量隐藏勾选的清单", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.evaluate(async () => (window as any).todoApi.openManager());
+    const manager = await waitForWindow(h.app, "#manage");
+    await manager.waitForSelector(".manager-frame");
+    await manager.locator(".manager-mode").click();
+    const first = manager.locator(".manager-row").first();
+    await first.locator(".manager-check").click();
+    await expect(manager.locator(".manager-sel")).toHaveText("已选 1 项");
+    await manager.locator(".manager-batch .mini", { hasText: "隐藏" }).click();
+    await expect
+      .poll(async () => (await getState(h.page)).hidden_count)
+      .toBe(1);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("配色编辑器是独立窗口，内容跟主线一致", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.evaluate(async () => (window as any).todoApi.openSettings());
+    const settings = await waitForWindow(h.app, "#settings");
+    await settings.waitForSelector(".settings-frame");
+    await settings.locator("button.ghost", { hasText: "新建配色" }).click();
+    const editor = await waitForWindow(h.app, "#theme");
+    await editor.waitForSelector(".theme-frame");
+    await expect(editor.locator(".theme-tab")).toHaveText(["颜色", "外观", "字体"]);
+    await editor.locator(".theme-tab", { hasText: "字体" }).click();
+    const fontOptions = editor.locator(".theme-select").first().locator("option");
+    await expect.poll(() => fontOptions.count()).toBeGreaterThan(5);
+    await editor.locator(".theme-tab", { hasText: "外观" }).click();
+    await expect(editor.getByText("顶栏 / 底栏")).toBeVisible();
+    await expect(editor.getByText("边框", { exact: true })).toBeVisible();
+
+    await editor.locator(".theme-text").fill("窗口配色");
+    await editor.locator(".theme-btn.primary", { hasText: "保存" }).click();
+    await expect.poll(() => editor.isClosed(), { timeout: 8000 }).toBe(true);
+    const state = await getState(h.page);
+    const custom = (state.conf.themes as any[]).find((item) => item.name === "窗口配色");
+    expect(Boolean(custom)).toBe(true);
+    expect(String(state.conf.theme)).toBe(`custom:${custom.id}`);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("两个页签的排序方式分开生效", async () => {
+  const h = await launchApp();
+  try {
+    await setConf(h.page, { sort_mode_pending: "manual", sort_mode_done: "manual" });
+    await h.page.reload();
+    await h.page.waitForSelector(".frame");
+    await h.page.locator(".tab", { hasText: "已完成" }).click();
+    await expect(h.page.locator(".gsep")).toHaveCount(0);
+    await expect(rowByText(h.page, "今天完成")).toBeVisible();
+
+    await setConf(h.page, { sort_mode_done: "time" });
+    await h.page.reload();
+    await h.page.waitForSelector(".frame");
+    await h.page.locator(".tab", { hasText: "已完成" }).click();
+    await expect.poll(() => h.page.locator(".gsep").count()).toBeGreaterThan(0);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("关掉设置窗口会一起关掉配色编辑器", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.evaluate(async () => (window as any).todoApi.openSettings());
+    const settings = await waitForWindow(h.app, "#settings");
+    await settings.waitForSelector(".settings-frame");
+    await settings.locator("button.ghost", { hasText: "新建配色" }).click();
+    const editor = await waitForWindow(h.app, "#theme");
+    await editor.waitForSelector(".theme-frame");
+    await settings.locator(".settings-close").click();
+    await expect.poll(() => settings.isClosed(), { timeout: 5000 }).toBe(true);
+    await expect.poll(() => editor.isClosed(), { timeout: 5000 }).toBe(true);
+  } finally {
+    await closeApp(h);
+  }
+});

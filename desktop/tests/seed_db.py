@@ -120,7 +120,8 @@ def main():
     conf = {
         "theme": "dark",
         "accent": None,
-        "sort_mode": "time",
+        "sort_mode_pending": "time",
+        "sort_mode_done": "time",
         "tab": "pending",
         "show_stat": True,
         "topmost": False,

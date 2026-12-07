@@ -28,7 +28,7 @@ html, body, #root {
   overflow: hidden;
 }
 body {
-  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-family, "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif);
   font-size: 13px;
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
@@ -48,18 +48,22 @@ button {
 /* 透明窗口里留一圈给阴影，里面才是圆角卡片 */
 .frame {
   position: fixed;
-  inset: 16px;
+  inset: 24px;
   display: flex;
   flex-direction: column;
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--bg);
+  /* 阴影模糊半径要小于窗口四周留白(24px)，否则会被窗口边缘切出一条硬边 */
   box-shadow:
-    0 18px 44px rgba(0, 0, 0, .5),
-    0 4px 12px rgba(0, 0, 0, .35);
+    0 6px 16px rgba(0, 0, 0, .45),
+    0 1px 5px rgba(0, 0, 0, .32);
   overflow: hidden;
 }
 .frame.folded { border-radius: 12px; }
+/* 收起时标题固定为「待办清单」，不省略 */
+.frame.folded .title-btn,
+.frame.folded .title { max-width: none; }
 .skin-layer {
   position: absolute;
   inset: 0;
@@ -108,6 +112,7 @@ button {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 62%;
   padding: 2px 4px;
@@ -121,12 +126,13 @@ button {
   flex: none;
 }
 .title {
+  flex: 1;
+  min-width: 0;
   font-size: 15px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 45%;
 }
 .chev-down {
   font-size: 10px;

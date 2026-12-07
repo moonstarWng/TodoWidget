@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke, loadState } from "./api";
 import { applyPalette } from "./palette";
-import ThemeEditor from "./ThemeEditor";
 import type { State, UpdateStatus } from "./types";
 import "./settings.css";
 
@@ -143,23 +142,35 @@ function LookPanel(props: {
 
 function SortPanel(props: { state: State; run: RunFn }) {
   const { state, run } = props;
-  const mode = String(state.conf.sort_mode || "manual");
+  const pending = String(state.conf.sort_mode_pending || "manual");
+  const done = String(state.conf.sort_mode_done || "time");
   return (
     <>
-      <h3>排序方式</h3>
+      <h3>未完成排序</h3>
       <Chips
         options={[
           { label: "手动拖动", value: "manual" },
           { label: "按时间", value: "time" },
         ]}
-        value={mode}
-        onPick={(value) => run("set_conf", { sort_mode: value })}
+        value={pending}
+        onPick={(value) => run("set_conf", { sort_mode_pending: value })}
       />
       <p className="note">
-        {mode === "time"
-          ? "按创建时间从早到晚排；已完成页按完成日期分天/月/年，可以折叠。这个模式下不能手动拖动。"
-          : "按住任务行上下拖动排序；拖到某个组中间会收进那个组。右侧菜单也可以上移 / 下移。"}
+        默认手动拖动：按住任务行上下拖；拖到某个组中间会收进去。
       </p>
+      <h3>已完成排序</h3>
+      <Chips
+        options={[
+          { label: "手动拖动", value: "manual" },
+          { label: "按时间", value: "time" },
+        ]}
+        value={done}
+        onPick={(value) => run("set_conf", { sort_mode_done: value })}
+      />
+      <p className="note">
+        默认按时间：按完成日期分层收纳，这个模式下不能手动拖动。
+      </p>
+      <p className="note">两个页签的排序方式分开记，互不影响。</p>
     </>
   );
 }
@@ -247,9 +258,13 @@ function WindowPanel(props: { state: State; run: RunFn }) {
 function AboutPanel(props: { state: State }) {
   const { state } = props;
   const [update, setUpdate] = useState<UpdateStatus>({ status: "idle" });
+  const [appVersion, setAppVersion] = useState("");
 
   useEffect(() => {
     window.todoApi?.onUpdateStatus((status) => setUpdate(status));
+    window.todoApi?.getAppInfo()
+      .then((info) => setAppVersion(info.version || ""))
+      .catch(() => undefined);
   }, []);
 
   async function check() {
@@ -277,7 +292,7 @@ function AboutPanel(props: { state: State }) {
     <>
       <h3>关于</h3>
       <p className="about-line">待办清单 · Electron 版</p>
-      <p className="about-line dim">v{state.version}</p>
+      <p className="about-line dim">v{appVersion || state.version}</p>
       <div className="about-actions">
         <button
           className="ghost"
@@ -309,9 +324,6 @@ export default function SettingsApp() {
   const [state, setState] = useState<State | null>(null);
   const [tab, setTab] = useState("look");
   const [error, setError] = useState("");
-  const [editorTheme, setEditorTheme] = useState<Record<string, any> | null | undefined>(
-    () => (window.location.hash.includes("editor=1") ? null : undefined)
-  );
 
   useEffect(() => {
     let alive = true;
@@ -346,32 +358,17 @@ export default function SettingsApp() {
     }
   }
 
-  async function saveTheme(theme: Record<string, any>) {
-    if (!state) return;
-    const customs = Array.isArray(state.conf.themes)
-      ? (state.conf.themes as Array<Record<string, any>>)
-      : [];
-    const existing = customs.find((item) => item.id === theme.id);
-    const record = { ...(existing || {}), ...theme };
-    const next = [...customs];
-    const index = next.findIndex((item) => item.id === record.id);
-    if (index >= 0) next[index] = record;
-    else next.push(record);
-    await run("set_conf", { themes: next, theme: `custom:${record.id}`, accent: null });
-    setEditorTheme(undefined);
+  async function openEditor(theme: Record<string, any> | null) {
+    await window.todoApi?.openThemeEditor({ theme });
   }
 
-  async function deleteTheme(id: string) {
-    if (!state) return;
-    const customs = Array.isArray(state.conf.themes)
-      ? (state.conf.themes as Array<Record<string, any>>)
-      : [];
-    const next = customs.filter((item) => item.id !== id);
-    const patch: Record<string, unknown> = { themes: next };
-    if (String(state.conf.theme) === `custom:${id}`) patch.theme = "dark";
-    await run("set_conf", patch);
-    setEditorTheme(undefined);
-  }
+  useEffect(() => {
+    if (window.location.hash.includes("editor=1")) {
+      const timer = window.setTimeout(() => { void openEditor(null); }, 300);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, []);
 
   return (
     <div className="settings-frame">
@@ -404,8 +401,8 @@ export default function SettingsApp() {
               <LookPanel
                 state={state}
                 run={run}
-                onNewTheme={() => setEditorTheme(null)}
-                onEditTheme={(theme) => setEditorTheme(theme)}
+                onNewTheme={() => openEditor(null)}
+                onEditTheme={(theme) => openEditor(theme)}
               />
             ) : null}
             {tab === "sort" ? <SortPanel state={state} run={run} /> : null}
@@ -417,14 +414,6 @@ export default function SettingsApp() {
       ) : (
         <div className="settings-loading">{error || "加载中…"}</div>
       )}
-      {editorTheme !== undefined ? (
-        <ThemeEditor
-          theme={editorTheme}
-          onClose={() => setEditorTheme(undefined)}
-          onSave={saveTheme}
-          onDelete={deleteTheme}
-        />
-      ) : null}
     </div>
   );
 }

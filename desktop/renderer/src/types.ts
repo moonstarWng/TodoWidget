@@ -81,9 +81,12 @@ declare global {
       hide: () => Promise<void>;
       setTopmost: (value: boolean) => Promise<void>;
       quit: () => Promise<void>;
-      setFolded: (value: boolean) => Promise<void>;
+      setFolded: (value: boolean, width?: number) => Promise<void>;
       onFolded: (callback: (value: boolean) => void) => void;
       openSettings: () => Promise<void>;
+      openThemeEditor: (payload: { theme: Record<string, any> | null }) => Promise<void>;
+      getThemePayload: () => Promise<{ theme: Record<string, any> | null }>;
+      onThemePayload: (callback: (payload: { theme: Record<string, any> | null }) => void) => void;
       openManager: () => Promise<void>;
       openNote: (itemId: string) => Promise<void>;
       pickNoteImage: () => Promise<string>;

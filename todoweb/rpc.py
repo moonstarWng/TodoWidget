@@ -25,7 +25,7 @@ ALLOWED = {
     "add_item", "set_text", "toggle_item", "set_open", "set_all_open",
     "toggle_pin", "delete_item", "move_task", "move_item",
     "get_note", "set_note", "set_note_meta", "add_note_image",
-    "add_theme_image", "data_dir", "open_data_dir",
+    "add_theme_image", "data_dir", "open_data_dir", "font_families",
 }
 
 

@@ -180,7 +180,7 @@ function installUpdate() {
 }
 
 const REPO_ROOT = path.join(__dirname, "..");
-const SHADOW_MARGIN = 16;
+const SHADOW_MARGIN = 24;
 const MIN_CONTENT_W = 270;
 const MIN_CONTENT_H = 220;
 const DEFAULT_W = 275;
@@ -195,6 +195,8 @@ let dataDir = "";
 const noteWindows = new Map();
 const noteTimers = new Map();
 let imageViewer = null;
+let themeEditorWindow = null;
+let themeEditorPayload = null;
 const INFO_BAR_H = 26;
 let quitting = false;
 let folded = false;
@@ -370,6 +372,7 @@ function saveGeometryNow() {
   if (!mainWindow) return;
   const b = contentBounds(mainWindow.getBounds());
   const geom = `${b.width}x${b.height}+${b.x}+${b.y}`;
+  mainWindow.__conf = { ...(mainWindow.__conf || {}), geom };
   rpc.call("set_conf", [{ geom }]).catch((err) => log("save geom failed:", err.message));
 }
 
@@ -379,7 +382,7 @@ function scheduleSaveGeometry() {
   saveTimer = setTimeout(saveGeometryNow, 500);
 }
 
-function applyFolded(value) {
+function applyFolded(value, width) {
   if (!mainWindow) return;
   const wasFolded = folded;
   if (value && !wasFolded) saveGeometryNow();
@@ -389,10 +392,15 @@ function applyFolded(value) {
     scheduleSaveGeometry();
     const conf = mainWindow.__conf || {};
     const height = Math.max(24, Number(conf.folded_height) || 40);
+    // 收起后只留顶栏, 宽度跟着顶栏内容走(老版按内容量, 不留一大片空白)
+    const measured = Number(width);
+    const contentWidth = Number.isFinite(measured) && measured >= 100
+      ? Math.min(420, Math.round(measured))
+      : Math.max(1, bounds.width - SHADOW_MARGIN * 2);
     mainWindow.setBounds({
       x: bounds.x,
       y: bounds.y,
-      width: bounds.width,
+      width: contentWidth + SHADOW_MARGIN * 2,
       height: height + SHADOW_MARGIN * 2,
     });
   } else {
@@ -582,6 +590,88 @@ function openSettingsWindow() {
   });
   settingsWindow.on("closed", () => {
     settingsWindow = null;
+    closeThemeEditorWindow();
+  });
+}
+
+/**
+ * 关掉配色编辑器窗口（设置窗口关了也一起关）
+ */
+function closeThemeEditorWindow() {
+  if (themeEditorWindow && !themeEditorWindow.isDestroyed()) {
+    themeEditorWindow.close();
+  }
+  themeEditorWindow = null;
+}
+
+/**
+ * 打开配色编辑器：单独一个窗口，摆到设置窗口所在的屏幕上
+ * @param {object} payload {theme: 已有配色或 null}
+ */
+function openThemeEditorWindow(payload) {
+  themeEditorPayload = payload || { theme: null };
+  if (themeEditorWindow && !themeEditorWindow.isDestroyed()) {
+    themeEditorWindow.webContents.send("theme:payload", themeEditorPayload);
+    themeEditorWindow.show();
+    themeEditorWindow.focus();
+    return;
+  }
+  const width = 710 + SHADOW_MARGIN * 2;
+  const height = 620 + SHADOW_MARGIN * 2;
+  const base = settingsWindow && !settingsWindow.isDestroyed() ? settingsWindow : mainWindow;
+  let x;
+  let y;
+  if (base && !base.isDestroyed()) {
+    const b = base.getBounds();
+    x = Math.round(b.x + b.width / 2 - width / 2);
+    y = Math.round(b.y + b.height / 2 - height / 2);
+  } else {
+    const area = screen.getPrimaryDisplay().workArea;
+    x = Math.round(area.x + (area.width - width) / 2);
+    y = Math.round(area.y + (area.height - height) / 2);
+  }
+  const area = screen.getDisplayNearestPoint({ x, y }).workArea;
+  x = Math.max(area.x + 8, Math.min(x, area.x + area.width - width - 8));
+  y = Math.max(area.y + 8, Math.min(y, area.y + area.height - height - 8));
+  themeEditorWindow = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    parent: base || undefined,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  themeEditorWindow.setMenuBarVisibility(false);
+  themeEditorWindow.setMenu(null);
+  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    themeEditorWindow.loadURL(devUrl + "#theme").catch((err) =>
+      log("load theme editor failed:", err.message));
+  } else {
+    themeEditorWindow.loadFile(index, { hash: "theme" }).catch((err) =>
+      log("load theme editor failed:", err.message));
+  }
+  themeEditorWindow.once("ready-to-show", () => {
+    if (themeEditorWindow) themeEditorWindow.show();
+  });
+  themeEditorWindow.on("closed", () => {
+    themeEditorWindow = null;
   });
 }
 
@@ -599,8 +689,8 @@ function openManagerWindow() {
     managerWindow.focus();
     return;
   }
-  const width = 440 + SHADOW_MARGIN * 2;
-  const height = 460 + SHADOW_MARGIN * 2;
+  const width = 480 + SHADOW_MARGIN * 2;
+  const height = 400 + SHADOW_MARGIN * 2;
   let x;
   let y;
   if (mainWindow) {
@@ -938,6 +1028,7 @@ ipcMain.handle("rpc", async (event, method, ...args) => {
   try {
     const result = await rpc.call(method, args,
       method === "bootstrap" ? 60000 : 30000);
+    if (mainWindow && result && result.conf) mainWindow.__conf = result.conf;
     if (!NO_BROADCAST.has(method)) broadcastState(event.sender, result);
     return result;
   } catch (err) {
@@ -955,8 +1046,12 @@ ipcMain.handle("window:resize", (event, width, height) => {
   if (!win) return;
   const isSettings = win === settingsWindow;
   const isNote = [...noteWindows.values()].includes(win);
-  const minWidth = (isSettings ? 400 : isNote ? 280 : MIN_CONTENT_W) + SHADOW_MARGIN * 2;
-  const minHeight = (isSettings ? 300 : isNote ? 180 : MIN_CONTENT_H) + SHADOW_MARGIN * 2;
+  const isManager = win === managerWindow;
+  const isTheme = win === themeEditorWindow;
+  const minWidth = (isSettings ? 400 : isNote ? 280 : isManager ? 380
+    : isTheme ? 620 : MIN_CONTENT_W) + SHADOW_MARGIN * 2;
+  const minHeight = (isSettings ? 300 : isNote ? 180 : isManager ? 240
+    : isTheme ? 420 : MIN_CONTENT_H) + SHADOW_MARGIN * 2;
   win.setBounds({
     width: Math.max(minWidth, Math.round(width)),
     height: Math.max(minHeight, Math.round(height)),
@@ -975,6 +1070,7 @@ ipcMain.handle("window:hide", (event) => {
   win.hide();
   if (win === mainWindow && settingsWindow) settingsWindow.hide();
   if (win === mainWindow && managerWindow) managerWindow.hide();
+  if (win === mainWindow || win === settingsWindow) closeThemeEditorWindow();
 });
 
 ipcMain.handle("window:open-manager", () => {
@@ -1074,6 +1170,12 @@ ipcMain.handle("window:open-settings", () => {
   openSettingsWindow();
 });
 
+ipcMain.handle("window:open-theme-editor", (_event, payload) => {
+  openThemeEditorWindow(payload);
+});
+
+ipcMain.handle("theme:payload", () => themeEditorPayload);
+
 ipcMain.handle("window:quit", quitApp);
 
 ipcMain.handle("window:topmost", (event, value) => {
@@ -1081,9 +1183,9 @@ ipcMain.handle("window:topmost", (event, value) => {
   if (win) win.setAlwaysOnTop(Boolean(value));
 });
 
-ipcMain.handle("window:folded", (event, value) => {
+ipcMain.handle("window:folded", (event, value, width) => {
   const win = windowOf(event);
-  if (win === mainWindow) applyFolded(value);
+  if (win === mainWindow) applyFolded(value, width);
 });
 
 ipcMain.handle("app:open-external", (_event, url) => {

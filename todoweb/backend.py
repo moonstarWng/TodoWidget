@@ -16,6 +16,7 @@ from datetime import datetime
 
 from PIL import Image
 
+from todowidget import fonts
 from todowidget.paths import CONF_FILE, DATA_DIR, DB_FILE
 from todowidget.store import Store, leaf_stats, now_str
 from todowidget.theme import (GRADIENTS, LIST_COLORS, P, TAB_COLORS, THEMES,
@@ -30,7 +31,8 @@ from .service import (find_bucket, make_item, normalize, pinned_first, remove,
 CONF_DEFAULTS = {
     "theme": "dark",
     "accent": None,
-    "sort_mode": "manual",
+    "sort_mode_pending": "manual",
+    "sort_mode_done": "time",
     "tab": "pending",
     "show_stat": True,
     "topmost": True,
@@ -78,6 +80,14 @@ class WebBackend:
                 continue
         merged = dict(CONF_DEFAULTS)
         merged.update(data)
+        # 旧配置只有一份全局 sort_mode，拆成两个页签各记各的
+        legacy = data.get("sort_mode")
+        merged.pop("sort_mode", None)
+        if legacy in ("manual", "time"):
+            if "sort_mode_pending" not in data:
+                merged["sort_mode_pending"] = legacy
+            if "sort_mode_done" not in data:
+                merged["sort_mode_done"] = legacy
         return merged
 
     def save_conf(self):
@@ -351,6 +361,8 @@ class WebBackend:
             "border_width": int(extras.get("border_width") or 1),
             "border_color": extras.get("border_color") or P.border,
             "border_color2": extras.get("border_color2") or P.border,
+            "font_cn": extras.get("font_cn") or "",
+            "font_latin": extras.get("font_latin") or "",
             "skin": self.skin_public(skin),
         }
 
@@ -662,13 +674,23 @@ class WebBackend:
         self.store.save()
         return self.state()
 
+    def item_sort_mode(self, item):
+        """这个任务所在页签用的排序方式
+
+        :param item: 任务字典
+        """
+        key = "sort_mode_done" if (item or {}).get("done") else "sort_mode_pending"
+        mode = str(self.conf.get(key) or "manual")
+        return mode if mode in ("manual", "time") else "manual"
+
     def move_task(self, item_id, delta):
         """手动排序：上移 / 下移（同一层内）
 
         :param item_id: 任务 id
         :param delta: -1 上移，1 下移
         """
-        if (self.conf.get("sort_mode") or "manual") != "manual":
+        item = self.store.find_item(item_id)
+        if item is None or self.item_sort_mode(item) != "manual":
             return self.state()
         for lst in self.store.lists:
             bucket, index = find_bucket(lst["items"], item_id)
@@ -690,6 +712,8 @@ class WebBackend:
         """
         item = self.store.find_item(item_id)
         if item is None:
+            return self.state()
+        if self.item_sort_mode(item) != "manual":
             return self.state()
         if parent_id and (parent_id == item_id
                           or subtree_contains(item, parent_id)):
@@ -802,6 +826,24 @@ class WebBackend:
     def data_dir(self):
         """数据目录（主进程注册图片协议用）"""
         return DATA_DIR
+
+    def font_families(self):
+        """系统里可用的字族：all 给西文，cjk 给中文
+
+        打包后的 sidecar 不一定带 Pillow/Tk，取不到就退回同一份列表。
+        """
+        try:
+            names = fonts.registry_families()
+        except Exception:
+            names = []
+        try:
+            cjk = fonts.cjk_families()
+        except Exception:
+            cjk = list(names)
+        if not names:
+            names = ["Microsoft YaHei UI"]
+            cjk = list(names)
+        return {"all": list(names), "cjk": list(cjk)}
 
     # ---------------- 窗口 ----------------
     def minimize(self):

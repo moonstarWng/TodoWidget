@@ -175,6 +175,12 @@ function Row(props: RowProps) {
       style={{ "--depth": depth } as CSSProperties}
       onClick={() => props.onSelect(item.id)}
       onPointerDown={(event) => props.onRowPointerDown(event, item.id)}
+      onDoubleClick={(event) => {
+        const target = event.target as HTMLElement;
+        if (target.closest("button, input, textarea, .edit, .box, .chev")) return;
+        event.stopPropagation();
+        props.onOpenNote(item.id);
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         props.onSelect(item.id);
@@ -216,15 +222,7 @@ function Row(props: RowProps) {
           onBlur={(event) => props.onCommitEdit(item.id, event.currentTarget.value)}
         />
       ) : (
-        <span
-          className="text"
-          onDoubleClick={(event) => {
-            event.stopPropagation();
-            props.onOpenNote(item.id);
-          }}
-        >
-          {item.text}
-        </span>
+        <span className="text">{item.text}</span>
       )}
       {item.note ? <span className="note" title="有便签">✎</span> : null}
       {item.pinned ? <span className="pin" title="置顶">📌</span> : null}
@@ -299,6 +297,42 @@ function DoneGroup(props: DoneGroupProps): JSX.Element {
   );
 }
 
+/**
+ * 收起状态下横条需要多宽：按顶栏实际内容量出来（标题固定为「待办清单」），
+ * 和老版 folded_width() 一样不留一大片空白。
+ */
+function foldedBarWidth(): number {
+  const bar = document.querySelector<HTMLElement>(".titlebar");
+  if (!bar) return 160;
+  const dot = bar.querySelector<HTMLElement>(".dot");
+  const btn = bar.querySelector<HTMLElement>(".title-btn");
+  const fold = bar.querySelector<HTMLElement>(".fold");
+  const title = bar.querySelector<HTMLElement>(".title");
+  if (!dot || !btn || !fold || !title) return 160;
+  const barStyle = getComputedStyle(bar);
+  const btnStyle = getComputedStyle(btn);
+  const titleStyle = getComputedStyle(title);
+  const gap = parseFloat(barStyle.columnGap || "6") || 6;
+  let textWidth = 60;
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.font = `${titleStyle.fontWeight} ${titleStyle.fontSize} ${titleStyle.fontFamily}`;
+    textWidth = ctx.measureText("待办清单").width;
+  }
+  const total =
+    (parseFloat(barStyle.paddingLeft) || 0)
+    + dot.offsetWidth
+    + gap
+    + (parseFloat(btnStyle.paddingLeft) || 0)
+    + textWidth
+    + (parseFloat(btnStyle.paddingRight) || 0)
+    + gap
+    + fold.offsetWidth
+    + (parseFloat(barStyle.paddingRight) || 0);
+  return Math.ceil(total) + 2;
+}
+
 export default function App() {
   const [state, setState] = useState<State | null>(null);
   const [tab, setTab] = useState<"pending" | "done">("pending");
@@ -369,6 +403,15 @@ export default function App() {
     window.addEventListener("pointerdown", onPointerDown, true);
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, []);
+
+  // 启动时就是收起状态 / 刚切到收起：告诉主进程把窗口收成顶栏那么宽
+  useEffect(() => {
+    if (!folded) return;
+    const timer = window.setTimeout(() => {
+      void window.todoApi?.setFolded(true, foldedBarWidth());
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [folded]);
 
   function showToast(text: string) {
     window.clearTimeout(toastTimer.current);
@@ -471,9 +514,16 @@ export default function App() {
     run("move_item", drag.id, parentId, index);
   }
 
+  function sortModeFor(target: "pending" | "done"): string {
+    const conf = state?.conf || {};
+    const value = target === "done" ? conf.sort_mode_done : conf.sort_mode_pending;
+    const fallback = target === "done" ? "time" : "manual";
+    return String(value || fallback);
+  }
+
   function onRowPointerDown(event: ReactPointerEvent<HTMLDivElement>, id: string) {
     if (event.button !== 0 || !state) return;
-    if (String(state.conf.sort_mode || "manual") !== "manual") return;
+    if (sortModeFor(tab) !== "manual") return;
     const target = event.target as HTMLElement;
     if (target.closest("button, input, textarea, .edit, .box, .chev, .note, .pin")) {
       return;
@@ -565,7 +615,7 @@ export default function App() {
   async function toggleFold() {
     const next = !folded;
     setFolded(next);
-    await window.todoApi?.setFolded(next);
+    await window.todoApi?.setFolded(next, next ? foldedBarWidth() : 0);
     await run("set_conf", { collapsed: next });
   }
 
@@ -638,7 +688,7 @@ export default function App() {
   function openRowMenu(event: ReactMouseEvent, id: string) {
     const item = itemById(id);
     if (!item || !state) return;
-    const manual = String(state.conf.sort_mode || "manual") === "manual";
+    const manual = sortModeFor(item.done ? "done" : "pending") === "manual";
     openMenu(event.clientX, event.clientY, [
       { label: "新建任务", action: addItem },
       { label: "新建子任务", action: () => addChild(id) },
@@ -709,7 +759,7 @@ export default function App() {
   }
 
   const list = currentList(state);
-  const sortMode = String(state.conf.sort_mode || "manual");
+  const sortMode = sortModeFor(tab);
   const progress = state.progress[1]
     ? Math.round((state.progress[0] / state.progress[1]) * 100)
     : 0;
