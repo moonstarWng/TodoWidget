@@ -1,6 +1,7 @@
 {
   "name": "todo-desktop",
-  "version": "2026.12.14",
+  "version": "2026.12.15",
+  "productName": "TodoWidget2",
   "private": true,
   "description": "待办清单 · Electron 桌面端",
   "main": "main.js",
@@ -32,8 +33,8 @@
     "wait-on": "^9.5.1"
   },
   "build": {
-    "appId": "com.moonstar.todowidget",
-    "productName": "待办清单",
+    "appId": "com.moonstar.todowidget2",
+    "productName": "TodoWidget2",
     "asar": false,
     "directories": {
       "output": "release"
@@ -63,7 +64,7 @@
       "icon": "assets/icon.ico"
     },
     "portable": {
-      "artifactName": "待办清单-${version}.exe"
+      "artifactName": "TodoWidget2-${version}.exe"
     },
     "publish": [
       {

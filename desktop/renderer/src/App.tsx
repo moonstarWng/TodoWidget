@@ -321,13 +321,15 @@ function DoneGroup(props: DoneGroupProps): JSX.Element {
  * 文字宽度用真实 DOM 量（canvas 量出来的和排版会有零点几像素差，偶尔就出省略号）。
  */
 function foldedBarWidth(): number {
+  // 兜底给足余量: 量不到顶栏(比如数据还没回来、只渲染占位)时也不能把窗口缩太窄,
+  // 否则右侧那个 ▾ 展开按钮会被挤出可视区, 收起后就再也点不开了。
   const bar = document.querySelector<HTMLElement>(".titlebar");
-  if (!bar) return 168;
+  if (!bar) return 220;
   const dot = bar.querySelector<HTMLElement>(".dot");
   const btn = bar.querySelector<HTMLElement>(".title-btn");
   const fold = bar.querySelector<HTMLElement>(".fold");
   const title = bar.querySelector<HTMLElement>(".title");
-  if (!dot || !btn || !fold || !title) return 168;
+  if (!dot || !btn || !fold || !title) return 220;
   const barStyle = getComputedStyle(bar);
   const btnStyle = getComputedStyle(btn);
   const titleStyle = getComputedStyle(title);
@@ -468,9 +470,11 @@ export default function App() {
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, []);
 
-  // 启动时就是收起状态 / 刚切到收起：告诉主进程把窗口收成顶栏那么宽
+  // 启动时就是收起状态 / 刚切到收起：告诉主进程把窗口收成顶栏那么宽。
+  // 必须等数据回来、顶栏真正渲染出来再量; 只依赖 folded 的话, 启动收起时
+  // 会在占位界面就量一次(量不到 → 兜底太窄), 之后数据到了也不再重算。
   useEffect(() => {
-    if (!folded) return;
+    if (!folded || !state) return;
     const timer = window.setTimeout(async () => {
       await window.todoApi?.setFolded(true, foldedBarWidth());
       // 万一字体回退/亚像素差让标题真的被省略，就按缺的宽度再补一次
@@ -483,7 +487,7 @@ export default function App() {
       }
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [folded]);
+  }, [folded, Boolean(state)]);
 
   function showToast(text: string) {
     window.clearTimeout(toastTimer.current);
@@ -1002,7 +1006,7 @@ export default function App() {
         {!folded && state.conf.show_stat ? (
           <span className="stat">{state.counts.pending} 项未完成</span>
         ) : null}
-        <button className="fold no-drag" onClick={toggleFold} title="折叠">
+        <button className="fold no-drag" onClick={toggleFold} title={folded ? "展开" : "折叠"}>
           {folded ? "▾" : "▴"}
         </button>
       </div>

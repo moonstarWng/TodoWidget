@@ -378,6 +378,9 @@ function contentBounds(bounds) {
 
 function saveGeometryNow() {
   if (!mainWindow) return;
+  // 收起时窗口只有顶栏那么高, 这时候存下去会把正常尺寸覆盖成一条,
+  // 以后展开/下次启动就恢复不回去, 所以收起状态下不存几何。
+  if (folded) return;
   const b = contentBounds(mainWindow.getBounds());
   const geom = `${b.width}x${b.height}+${b.x}+${b.y}`;
   mainWindow.__conf = { ...(mainWindow.__conf || {}), geom };
@@ -402,9 +405,11 @@ function applyFolded(value, width) {
     const height = Math.max(24, Number(conf.folded_height) || 40);
     // 收起后只留顶栏, 宽度跟着顶栏内容走(老版按内容量, 不留一大片空白)
     const measured = Number(width);
-    const contentWidth = Number.isFinite(measured) && measured >= 100
-      ? Math.min(420, Math.round(measured))
+    const raw = Number.isFinite(measured) && measured >= 100
+      ? measured
       : Math.max(1, bounds.width - SHADOW_MARGIN * 2);
+    // 至少留 200px: 窄到顶栏右侧的 ▾ 展开按钮都放不下的话, 收起后就没法点开了
+    const contentWidth = Math.max(200, Math.min(420, Math.round(raw)));
     mainWindow.setBounds({
       x: bounds.x,
       y: bounds.y,
@@ -414,11 +419,14 @@ function applyFolded(value, width) {
   } else {
     const conf = mainWindow.__conf || {};
     const geom = parseGeom(conf.geom) || { width: DEFAULT_W, height: DEFAULT_H };
+    // geom 可能被"收起时存的尺寸"污染成一条, 太小就回落到默认大小
+    const width = geom.width >= 200 ? geom.width : DEFAULT_W;
+    const height = geom.height >= 200 ? geom.height : DEFAULT_H;
     mainWindow.setBounds({
       x: bounds.x,
       y: bounds.y,
-      width: geom.width + SHADOW_MARGIN * 2,
-      height: geom.height + SHADOW_MARGIN * 2,
+      width: width + SHADOW_MARGIN * 2,
+      height: height + SHADOW_MARGIN * 2,
     });
   }
   if (!mainWindow.isDestroyed()) {
@@ -468,7 +476,7 @@ function createTray() {
   }
   image = image.resize({ width: 32, height: 32 });
   tray = new Tray(image);
-  tray.setToolTip("待办清单");
+  tray.setToolTip("TodoWidget2");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "显示", click: showWindow },
     { type: "separator" },
