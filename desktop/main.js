@@ -408,8 +408,9 @@ function applyFolded(value, width) {
     const raw = Number.isFinite(measured) && measured >= 100
       ? measured
       : Math.max(1, bounds.width - SHADOW_MARGIN * 2);
-    // 至少留 200px: 窄到顶栏右侧的 ▾ 展开按钮都放不下的话, 收起后就没法点开了
-    const contentWidth = Math.max(200, Math.min(420, Math.round(raw)));
+    // 按前端量出来的内容宽收窄(只做个上下限兜底, 不要再抬高下限,
+    // 否则收起后的横条会比内容宽出一截)
+    const contentWidth = Math.max(120, Math.min(420, Math.round(raw)));
     mainWindow.setBounds({
       x: bounds.x,
       y: bounds.y,
