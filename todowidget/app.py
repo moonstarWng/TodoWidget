@@ -289,8 +289,11 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
             except OSError:
                 pass
 
-    def save_geom(self):
-        """记下窗口大小和位置(同时按当前屏幕配置存一份)"""
+    def save_geom(self, key=None):
+        """记下窗口大小和位置(同时按当前屏幕配置存一份)
+
+        :param key: 记到哪套屏幕配置名下; 不传就用当前的
+        """
         if self.root.state() != "normal" or self._animating:
             return
         w, h = self.root.winfo_width(), self.root.winfo_height()
@@ -299,12 +302,13 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         geom = "{}x{}+{}+{}".format(w, h, self.root.winfo_x(),
                                     self.root.winfo_y())
         self.conf["geom"] = geom
-        key = screens.layout_key()
+        if key is None:
+            key = screens.layout_key()
+            self._screen_key = key
         if key:
             layouts = dict(self.conf.get("layouts") or {})
             layouts[key] = geom
             self.conf["layouts"] = layouts
-            self._screen_key = key
         self.save_conf()
 
     def pick_geom(self):
@@ -322,16 +326,31 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         return screens.fit_geom(saved) or saved
 
     def watch_screens(self):
-        """盯着显示器配置: 换了就把窗口摆到那套配置记住的位置"""
+        """盯着显示器配置: 换了就把窗口摆到那套配置记住的位置
+
+        锁屏/显示器休眠时系统可能瞬间少报一块屏, 连续两轮(~5s)都是新配置
+        才算真换了屏, 免得跳一下就被挪到主屏。切换时当前位置要记在"旧"配置
+        名下, 用新配置的 key 会把它覆盖掉, 解锁回来就找不到原来的位置了。
+        """
         try:
             key = screens.layout_key()
         except Exception:
             key = ""
         if key and self._screen_key and key != self._screen_key:
-            # 先把现在的位置记在那套(旧的)配置名下
-            self.save_geom()
-            self._screen_key = key
-            self.place_for_layout(key)
+            if key != self._screen_pending:
+                self._screen_pending = key
+                self._screen_pending_count = 0
+            else:
+                self._screen_pending_count += 1
+                if self._screen_pending_count >= 2:
+                    self._screen_pending = ""
+                    self._screen_pending_count = 0
+                    self.save_geom(self._screen_key)
+                    self._screen_key = key
+                    self.place_for_layout(key)
+        else:
+            self._screen_pending = ""
+            self._screen_pending_count = 0
         self.root.after(2500, self.watch_screens)
 
     def place_for_layout(self, key):
@@ -469,6 +488,8 @@ class TodoApp(ListViewMixin, ListMenuMixin, NoteMixin, SettingsMixin,
         self._list_paint_job = None
         self._menu_open = False
         self._screen_key = ""
+        self._screen_pending = ""
+        self._screen_pending_count = 0
         self._tab_tween = None
         self._drag_target = None
         self._drag_job = None

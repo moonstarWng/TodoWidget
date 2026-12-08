@@ -119,6 +119,15 @@ def run_selftest():
     from todoweb.service import window_size
     check("H5 窗口尺寸兜底", window_size(275, 34) == (275, 473))
 
+    # 换屏/锁屏回来要能回到原显示器: 切屏时当前位置必须记在"旧"配置名下,
+    # 若用新配置的 key 存, 会把旧配置记住的位置覆盖掉, 回来就停在主屏了
+    old_key = app._screen_key or "selftest-layout"
+    app._screen_key = old_key
+    app.save_geom(old_key)
+    check("切屏时位置记在旧配置名下",
+          app._screen_key == old_key
+          and old_key in (app.conf.get("layouts") or {}))
+
     # 配色列表和配色表要一一对应, 加新配色时别漏登记
     theme_keys = set(key for key, _label in THEME_NAMES)
     check("配色列表和配色表一一对应", theme_keys == set(THEMES.keys()))
