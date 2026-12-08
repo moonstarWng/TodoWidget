@@ -50,7 +50,7 @@ def start_tray(window):
         pystray.MenuItem("显示", show, default=True),
         pystray.MenuItem("退出", quit_app),
     )
-    icon = pystray.Icon("todo-web", image, "待办清单", menu)
+    icon = pystray.Icon("todowidget2", image, "TodoWidget2", menu)
     threading.Thread(target=icon.run, daemon=True).start()
     return icon
 
@@ -73,7 +73,7 @@ def run(db_path=None, conf_path=None, debug=False):
     # 所以这里只按 geom 的正常尺寸打开, 过小的尺寸由 window_size 兜回默认值。
     width, height = window_size(width, height)
     window = webview.create_window(
-        "待办清单",
+        "TodoWidget2",
         INDEX,
         js_api=backend,
         width=width,
