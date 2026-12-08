@@ -18,7 +18,7 @@ try:
 except Exception:  # 没装 pystray/pillow 也能跑, 只是没有托盘
     HAS_TRAY = False
 
-from .paths import DATA_DIR
+from .paths import DATA_DIR, flavor_suffix
 from .theme import P, hex_to_rgb
 
 class MonitorInfo(ctypes.Structure):
@@ -206,11 +206,21 @@ def make_icon(size=64):
            joint="curve")
     return img
 
+def instance_mutex_name():
+    """单实例锁的名字: 带版本后缀, 主线版和分支版各用各的"""
+    return "DesktopTodoWidgetMutex" + flavor_suffix()
+
+
 def single_instance():
-    """返回 False 表示已有实例在跑"""
+    """返回 False 表示已有实例在跑
+
+    锁名带版本后缀: 主线版和分支版各用各的锁, 两个版本可以同时运行;
+    同一个版本开第二份照样会被拦下来。
+    """
     try:
         kernel32 = ctypes.windll.kernel32
-        h = kernel32.CreateMutexW(None, False, "DesktopTodoWidgetMutex")
+        name = instance_mutex_name()
+        h = kernel32.CreateMutexW(None, False, name)
         if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
             return False, h
         return True, h

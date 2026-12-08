@@ -19,6 +19,17 @@ else:
 LEGACY_FILES = ("todo_data.db", "todo_config.json", "todo_data.json")
 LEGACY_DIRS = ("theme_bg", "note_images")
 
+# 单实例锁的版本标识: 只拼在锁名后面, 让主线版和分支版各用各的锁、可以
+# 同时运行; 数据目录仍然共用一份(不隔离)。
+#   - 分支 Tk 版: 默认 "branch"
+#   - 主线 Tk 版在另一份代码里, 没有这段, 仍用原来的锁名(不带后缀)
+APP_FLAVOR = os.environ.get("TODO_FLAVOR", "branch").strip()
+
+
+def flavor_suffix():
+    """锁名后缀(主线版是空串)"""
+    return "-" + APP_FLAVOR if APP_FLAVOR else ""
+
 
 def _base_dir():
     """默认数据目录: 用户漫游目录下固定的 TodoWidget"""

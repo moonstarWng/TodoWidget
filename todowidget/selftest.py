@@ -7,10 +7,10 @@ from datetime import datetime, timedelta
 
 from . import screens, updater
 from .app import TodoApp
-from .paths import APP_DIR, CONF_FILE
+from .paths import APP_DIR, CONF_FILE, flavor_suffix
 from .store import Store, new_item
 from .theme import P, THEMES, THEME_NAMES
-from .utils import FakeEvent, TkApp
+from .utils import FakeEvent, TkApp, instance_mutex_name
 
 
 # 自检要看的 Delphi 源码位置(可用环境变量 TUBEPRO_TRUNK 覆盖), 找不到就跳过源码检查
@@ -105,6 +105,15 @@ def run_selftest():
                  for item in app.tab_indicator.find_all()]
     check("页签文字在皮肤下走自绘",
           (not app.list_paint_active()) or ("text" not in tab_kinds))
+
+    # 主线版和分支版要能同时跑: 单实例锁不能撞名, 撞了就会出现
+    # "主线在跑, 分支双击没反应"(抢锁失败直接退出)。
+    if flavor_suffix():
+        check("分支版用独立的单实例锁",
+              instance_mutex_name() != "DesktopTodoWidgetMutex")
+    else:
+        check("主线版保持原来的单实例锁",
+              instance_mutex_name() == "DesktopTodoWidgetMutex")
 
     # 配色列表和配色表要一一对应, 加新配色时别漏登记
     theme_keys = set(key for key, _label in THEME_NAMES)
