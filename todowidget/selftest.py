@@ -115,6 +115,10 @@ def run_selftest():
         check("主线版保持原来的单实例锁",
               instance_mutex_name() == "DesktopTodoWidgetMutex")
 
+    # H5 窗口不能按折叠高度开成一条(共享配置里的 collapsed 可能是 Tk 版写的)
+    from todoweb.service import window_size
+    check("H5 窗口尺寸兜底", window_size(275, 34) == (275, 473))
+
     # 配色列表和配色表要一一对应, 加新配色时别漏登记
     theme_keys = set(key for key, _label in THEME_NAMES)
     check("配色列表和配色表一一对应", theme_keys == set(THEMES.keys()))

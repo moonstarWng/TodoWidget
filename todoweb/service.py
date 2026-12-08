@@ -7,6 +7,25 @@
 from todowidget.store import new_item, now_str, walk, leaf_stats
 
 
+def window_size(width, height):
+    """H5 窗口的初始尺寸: 太小就回落到默认大小
+
+    老配置里的 collapsed / 折叠时记下的高度会把窗口开成几十像素的一条,
+    而 H5 还没有展开窗口的按钮, 所以这里把过小的尺寸兜回正常值。
+
+    :param width: 配置里的宽(px)
+    :param height: 配置里的高(px)
+    :return: (宽, 高)
+    """
+    width = int(width or 275)
+    height = int(height or 473)
+    if width < 270:
+        width = 275
+    if height < 320:
+        height = 473
+    return width, height
+
+
 def normalize(items):
     """组的状态 = 所有子项都完成，同时维护完成时间
 

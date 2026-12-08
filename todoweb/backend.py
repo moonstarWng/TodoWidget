@@ -891,6 +891,10 @@ class WebBackend:
         """把窗口大小/位置记进配置"""
         if self.window is None:
             return
+        if self.conf.get("collapsed"):
+            # 折叠时窗口只有几十像素高, 记下来会把正常尺寸覆盖成一条,
+            # 下次启动/展开就恢复不回去; 折叠状态下不存几何。
+            return
         try:
             width = int(self.window.width)
             height = int(self.window.height)
@@ -922,7 +926,11 @@ class WebBackend:
                 self.window.resize(self.window.width, height)
             else:
                 width, height = self.parse_geom(self.conf.get("geom"))
-                self.window.resize(width or 275, height or 473)
+                if width < 270:
+                    width = 275
+                if height < 320:
+                    height = 473
+                self.window.resize(width, height)
         except Exception:
             pass
         return self.state()

@@ -9,6 +9,7 @@ import webview
 from todowidget.utils import make_icon
 
 from .backend import WebBackend
+from .service import window_size
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INDEX = os.path.join(HERE, "web", "index.html")
@@ -67,10 +68,10 @@ def run(db_path=None, conf_path=None, debug=False):
         width, height, x, y = backend.parse_geom(geom)
     else:
         width, height, x, y = 275, 473, None, None
-    width = max(270, int(width or 275))
-    height = max(220, int(height or 473))
-    if backend.conf.get("collapsed"):
-        height = max(24, int(backend.conf.get("folded_height") or 40))
+    # H5 还没有"折叠成横条"的展开按钮, 老配置里的 collapsed 可能是 Tk 版写进去的;
+    # 照着它把窗口开成几十像素高会卡成一条(有的 pywebview 不认 min_size),
+    # 所以这里只按 geom 的正常尺寸打开, 过小的尺寸由 window_size 兜回默认值。
+    width, height = window_size(width, height)
     window = webview.create_window(
         "待办清单",
         INDEX,
