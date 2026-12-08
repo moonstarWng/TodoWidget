@@ -884,6 +884,26 @@ export default function App() {
   );
   const doneGroups = sortMode === "time" ? buildGroups(doneRoots) : [];
 
+  /**
+   * 底栏「展开/折叠」：未完成页（和已完成页的手动排序）靠任务的 open 字段，
+   * 已完成页按时间分组时是天/月/年分组的本地开合，得连 doneOpen 一起设，
+   * 否则点在已完成页没反应。
+   */
+  function setAllOpen(open: boolean) {
+    if (tab === "done" && sortMode === "time") {
+      const map: Record<string, boolean> = {};
+      const walk = (nodes: Group[]) => {
+        for (const node of nodes) {
+          map[`${node.kind}:${node.key}`] = open;
+          walk(node.children);
+        }
+      };
+      walk(doneGroups);
+      setDoneOpen((prev) => ({ ...prev, ...map }));
+    }
+    void run("set_all_open", open);
+  }
+
   const layout = new Map<string, RowMeta>();
   if (sortMode === "manual") {
     const walkLayout = (
@@ -1099,16 +1119,10 @@ export default function App() {
             <button className="act no-drag" onClick={addItem} disabled={busy}>
               <span className="plus">＋</span>新建
             </button>
-            <button
-              className="act no-drag"
-              onClick={() => run("set_all_open", true)}
-            >
+            <button className="act no-drag" onClick={() => setAllOpen(true)}>
               展开
             </button>
-            <button
-              className="act no-drag"
-              onClick={() => run("set_all_open", false)}
-            >
+            <button className="act no-drag" onClick={() => setAllOpen(false)}>
               折叠
             </button>
             <span className="grow" />
