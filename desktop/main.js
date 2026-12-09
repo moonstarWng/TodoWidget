@@ -139,46 +139,94 @@ async function downloadUpdate() {
   }
 }
 
+/**
+ * 判断安装目录是否可写（旧版装在 Program Files 时不可写）
+ * @param {string} dir 安装目录
+ * @returns {boolean}
+ */
+function installDirWritable(dir) {
+  const probe = path.join(dir, `.todo-write-${process.pid}-${Date.now()}`);
+  try {
+    fs.writeFileSync(probe, "1");
+    fs.rmSync(probe, { force: true });
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
 function installUpdate() {
   if (!app.isPackaged) return { status: "dev" };
-  const target = process.env.PORTABLE_EXECUTABLE_FILE || "";
-  if (!target || !downloadedUpdate || !fs.existsSync(downloadedUpdate)) {
+  if (!downloadedUpdate || !fs.existsSync(downloadedUpdate)) {
     const message = "没有下载好的更新，请先检查并下载";
     broadcastUpdate({ status: "error", message });
     return { status: "error", message };
   }
-  const old = target + ".old";
-  try {
-    if (fs.existsSync(old)) fs.rmSync(old, { force: true });
-    fs.renameSync(target, old);
-  } catch (err) {
-    const message = `没法替换正在运行的程序：${err.message}`;
-    broadcastUpdate({ status: "error", message });
-    return { status: "error", message };
-  }
-  try {
-    fs.copyFileSync(downloadedUpdate, target);
-  } catch (err) {
+
+  // 便携版：直接替换自身 exe，不经过安装程序
+  const portable = process.env.PORTABLE_EXECUTABLE_FILE || "";
+  if (portable && !/Setup-.*\.exe$/i.test(downloadedUpdate)) {
+    const old = portable + ".old";
     try {
-      fs.renameSync(old, target);
-    } catch (restoreError) {
-      log("update restore failed:", restoreError.message);
+      if (fs.existsSync(old)) fs.rmSync(old, { force: true });
+      fs.renameSync(portable, old);
+      fs.copyFileSync(downloadedUpdate, portable);
+    } catch (err) {
+      try {
+        if (!fs.existsSync(portable)) fs.renameSync(old, portable);
+      } catch (restoreError) {
+        log("update restore failed:", restoreError.message);
+      }
+      const message = `替换新版本失败：${err.message}`;
+      broadcastUpdate({ status: "error", message });
+      return { status: "error", message };
     }
-    const message = `替换新版本失败：${err.message}`;
-    broadcastUpdate({ status: "error", message });
-    return { status: "error", message };
+    const command = `ping -n 4 127.0.0.1 >nul & start "" "${portable}"`;
+    try {
+      spawn("cmd", ["/c", command], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+      }).unref();
+    } catch (err) {
+      log("update restart failed:", err.message);
+    }
+    setTimeout(() => quitApp(), 300);
+    return { status: "installing" };
   }
-  const command = `ping -n 4 127.0.0.1 >nul & start "" "${target}"`;
+
+  // 安装版（NSIS）：/S 静默安装到当前用户目录，装完自动重启
+  const exe = app.getPath("exe");
+  const dir = path.dirname(exe);
+  if (!installDirWritable(dir)) {
+    // 旧版装在 Program Files（所有用户）：静默装不进去，退回普通安装程序
+    const message = "当前安装目录不可写，正在打开安装程序，请按提示完成升级";
+    broadcastUpdate({ status: "error", message });
+    try {
+      spawn(downloadedUpdate, [], { detached: true, stdio: "ignore" }).unref();
+    } catch (err) {
+      log("update open installer failed:", err.message);
+      const failed = `打开安装程序失败：${err.message}`;
+      broadcastUpdate({ status: "error", message: failed });
+      return { status: "error", message: failed };
+    }
+    setTimeout(() => quitApp(), 300);
+    return { status: "installing", message };
+  }
+
+  const command = `ping -n 3 127.0.0.1 >nul & start "" /wait "${downloadedUpdate}" /S /currentuser & start "" "${exe}"`;
   try {
-    spawn("cmd", ["/c", command], {
+    spawn("cmd", ["/d", "/s", "/c", command], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
     }).unref();
   } catch (err) {
-    log("update restart failed:", err.message);
+    const message = `启动静默升级失败：${err.message}`;
+    broadcastUpdate({ status: "error", message });
+    return { status: "error", message };
   }
-  setTimeout(() => quitApp(), 300);
+  setTimeout(() => quitApp(), 500);
   return { status: "installing" };
 }
 

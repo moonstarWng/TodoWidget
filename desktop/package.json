@@ -1,6 +1,6 @@
 {
   "name": "todo-desktop",
-  "version": "2026.12.16",
+  "version": "2026.12.17",
   "productName": "TodoWidget2",
   "private": true,
   "description": "待办清单 · Electron 桌面端",
@@ -65,9 +65,9 @@
     },
     "nsis": {
       "artifactName": "TodoWidget2-Setup-${version}.exe",
-      "oneClick": false,
+      "oneClick": true,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
+      "allowElevation": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "待办清单",
