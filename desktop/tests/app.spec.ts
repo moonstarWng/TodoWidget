@@ -297,6 +297,138 @@ test("开发版检查更新给出提示，不会崩溃", async () => {
   }
 });
 
+test("Ctrl+F 搜索标题和便签，Esc 关闭，折叠时自动展开", async () => {
+  const h = await launchApp();
+  try {
+    await h.page.keyboard.press("Control+f");
+    const input = h.page.locator(".search-input");
+    await expect(input).toBeFocused();
+    await expect(h.page.locator(".searchbar")).not.toHaveClass(/collapsed/);
+
+    // 便签正文命中，结果行带上高亮的便签摘要
+    await input.fill("第二行");
+    await expect(h.page.locator(".row.hit")).toHaveCount(1);
+    await expect(h.page.locator(".row.hit .crumb")).toContainText("第二行");
+    await expect(h.page.locator(".row.hit .mark")).toHaveCount(1);
+
+    // 已完成任务也能搜到，并排在「已完成」隔板下
+    await input.fill("上月完成");
+    await expect(h.page.locator(".row.hit.done")).toHaveCount(1);
+    await expect(h.page.locator(".hits")).toHaveText("1/1");
+    await expect(h.page.locator(".fold-tag")).toHaveText("已完成");
+
+    await input.press("Escape");
+    await expect(h.page.locator(".searchbar")).toHaveClass(/collapsed/);
+    await expect(h.page.locator(".row.hit")).toHaveCount(0);
+    await expect(rowByText(h.page, h.seed.todayText)).toBeVisible();
+
+    // 收起状态下按 Ctrl+F 先把窗口展开
+    await h.page.locator(".titlebar .fold").click();
+    await expect(h.page.locator(".frame")).toHaveClass(/folded/);
+    await h.page.keyboard.press("Control+f");
+    await expect(h.page.locator(".frame")).not.toHaveClass(/folded/);
+    await expect(h.page.locator(".searchbar")).not.toHaveClass(/collapsed/);
+    await expect(input).toBeFocused();
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("预期完成时间：便签设置、主界面标记、完成时间联动", async () => {
+  const h = await launchApp();
+  try {
+    await expect(h.page.locator(".title")).toHaveText("测试清单");
+    const today = new Date();
+    const yesterday = new Date(today.getTime() - 86400000);
+    const pad = (value: number) => String(value).padStart(2, "0");
+    const yesterdayText = `${yesterday.getFullYear()}-${pad(yesterday.getMonth() + 1)}-${pad(yesterday.getDate())}`;
+
+    const note = await openNoteWindowByText(h, h.seed.todayText);
+    await expect(note.locator(".note-meta")).toContainText("创建");
+
+    // 便签里设置昨天：便签按钮变红，主界面行尾出现超期胶囊、顶栏统计跟着变
+    await note.locator(".note-due-btn").click();
+    await expect(note.locator(".note-due-pop")).toBeVisible();
+    await note.locator(".note-due-date").fill(yesterdayText);
+    await note.locator(".note-due-actions .primary").click();
+    await expect(note.locator(".note-due-btn.late")).toContainText("超期 1 天");
+
+    const row = rowByText(h.page, h.seed.todayText);
+    await expect(row.locator(".due.late")).toHaveText(/超期 1 天/);
+    await expect(h.page.locator(".stat .overdue")).toContainText("1 项超期");
+
+    // 快捷项「今天」直接生效
+    await note.locator(".note-btn").first().click();
+    await note.locator(".note-due-btn").click();
+    await note.locator(".note-due-quick button", { hasText: "今天" }).click();
+    await expect(note.locator(".note-due-btn.today")).toContainText("今天到期");
+    await expect(row.locator(".due.today")).toBeVisible();
+
+    // 主界面勾完成后，便签状态和完成时间实时更新，超期标记消失
+    await row.locator(".box").click();
+    await expect(note.locator(".note-state.done")).toContainText("已完成");
+    await expect(note.locator(".note-meta")).toContainText("完成");
+
+    // 清除预期
+    await note.locator(".note-due-btn").click();
+    await note.locator(".note-due-quick button", { hasText: "清除" }).click();
+    await expect(note.locator(".note-due-btn.none")).toContainText("预期完成时间");
+    const after = await getState(h.page);
+    expect(findItem(after, h.seed.todayText).due).toBe("");
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("便签内 Ctrl+F 查找：编辑态选中、预览态高亮、Esc 关闭", async () => {
+  const h = await launchApp();
+  try {
+    await expect(h.page.locator(".title")).toHaveText("测试清单");
+    const note = await openNoteWindowByText(h, h.seed.noteText);
+    await note.keyboard.press("Control+f");
+    const input = note.locator(".find-input");
+    await expect(input).toBeFocused();
+
+    // 编辑态：当前命中用原生选中定位
+    await input.fill("第二行");
+    await expect(note.locator(".find-count")).toHaveText("1/1");
+    const selected = await note.locator(".note-text").evaluate(
+      (el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd)
+    );
+    expect(selected).toBe("第二行");
+
+    // 预览态：全部命中高亮，当前一处加描边
+    await note.locator(".note-btn", { hasText: "预览" }).click();
+    await expect(note.locator(".note-hit")).toHaveCount(1);
+    await expect(note.locator(".note-hit.current")).toHaveCount(1);
+
+    // 多命中导航
+    await input.fill("看");
+    await expect(note.locator(".note-hit")).toHaveCount(2);
+    await expect(note.locator(".find-count")).toHaveText("1/2");
+    await input.press("Enter");
+    await expect(note.locator(".find-count")).toHaveText("2/2");
+    await expect(note.locator(".note-hit.current")).toHaveText("看");
+
+    // 切回编辑态，关键词和当前项都保留
+    await note.locator(".note-btn", { hasText: "编辑" }).click();
+    const selectedAgain = await note.locator(".note-text").evaluate(
+      (el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd)
+    );
+    expect(selectedAgain).toBe("看");
+
+    // Esc 关闭，高亮清掉；再按 Ctrl+F 保留上次关键词
+    await note.keyboard.press("Escape");
+    await expect(note.locator(".note-find")).toHaveCount(0);
+    await expect(note.locator(".note-hit")).toHaveCount(0);
+    await note.keyboard.press("Control+f");
+    await expect(note.locator(".find-input")).toHaveValue("看");
+    await expect(note.locator(".find-input")).toBeFocused();
+  } finally {
+    await closeApp(h);
+  }
+});
+
 test("新建自定义配色并立即生效", async () => {
   const h = await launchApp();
   try {

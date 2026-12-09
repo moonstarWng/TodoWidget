@@ -13,6 +13,7 @@ function loadRoot() {
   if (hash.startsWith("#note/")) return import("./NoteApp");
   if (hash.startsWith("#settings")) return import("./SettingsApp");
   if (hash.startsWith("#manage")) return import("./ManagerApp");
+  if (hash.startsWith("#gantt")) return import("./GanttApp");
   return import("./App");
 }
 

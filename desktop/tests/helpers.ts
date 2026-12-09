@@ -60,11 +60,15 @@ async function openApp(dir: string, seed: Seed): Promise<Harness> {
   const db = path.join(dir, "test.db");
   const conf = path.join(dir, "conf.json");
   const data = path.join(dir, "data");
+  // 用 Electron 自带的 node 跑 playwright 时环境里会有 ELECTRON_RUN_AS_NODE，
+  // 被测应用继承到就会退化成 node、启动失败，这里统一去掉
+  const baseEnv = { ...process.env };
+  delete baseEnv.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({
     args: [".", `--user-data-dir=${path.join(dir, "profile")}`],
     cwd: DESKTOP,
     env: {
-      ...process.env,
+      ...baseEnv,
       TODO_DB: db,
       TODO_CONF: conf,
       TODO_DATA_DIR: data,
@@ -74,6 +78,7 @@ async function openApp(dir: string, seed: Seed): Promise<Harness> {
       TODO_SETTINGS_EDITOR: "0",
       TODO_TEST_UPDATE: "0",
       TODO_TEST_NO_SHELL: "1",
+      TODO_TEST_NO_SINGLE: "1",
     },
   });
   const page = await app.firstWindow();

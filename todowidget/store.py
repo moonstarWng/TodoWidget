@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS items (
     note_pinned  INTEGER NOT NULL DEFAULT 0,
     note_pos     TEXT,
     note_size    TEXT,
+    due          TEXT,
     created_at   TEXT,
     completed_at TEXT
 );
@@ -76,7 +77,7 @@ def new_item(text):
     """新建一个任务节点"""
     return {"id": uuid.uuid4().hex[:8], "text": text, "done": False,
             "children": [], "open": True, "pinned": False,
-            "created_at": now_str(), "completed_at": None}
+            "created_at": now_str(), "completed_at": None, "due": ""}
 
 
 class Store:
@@ -192,6 +193,8 @@ class Store:
             self.conn.execute("ALTER TABLE items ADD COLUMN note_pos TEXT")
         if "note_size" not in names:
             self.conn.execute("ALTER TABLE items ADD COLUMN note_size TEXT")
+        if "due" not in names:
+            self.conn.execute("ALTER TABLE items ADD COLUMN due TEXT")
         try:
             list_cols = [row[1] for row in self.conn.execute(
                 "PRAGMA table_info(lists)").fetchall()]
@@ -348,7 +351,7 @@ class Store:
         items = self.conn.execute(
             "SELECT id, list_id, parent_id, text, done, note, position, open,"
             " created_at, completed_at, pinned, note_pinned, note_pos,"
-            " note_size"
+            " note_size, due"
             " FROM items ORDER BY position, rowid").fetchall()
 
         by_id = {}
@@ -368,11 +371,12 @@ class Store:
         for row in items:
             (iid, list_id, parent_id, text, done, note, position, is_open,
              created_at, completed_at, pinned, note_pinned, note_pos,
-             note_size) = row
+             note_size, due) = row
             node = {"id": iid, "text": text or "", "done": bool(done),
                     "children": [], "open": bool(is_open),
                     "pinned": bool(pinned),
                     "note_pinned": bool(note_pinned),
+                    "due": due or "",
                     "created_at": created_at or now_str(),
                     "completed_at": completed_at}
             if note_pos:
@@ -437,8 +441,8 @@ class Store:
             conn.execute(
                 "INSERT INTO items(id, list_id, parent_id, text, done, note,"
                 " position, open, created_at, completed_at, pinned,"
-                " note_pinned, note_pos, note_size)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " note_pinned, note_pos, note_size, due)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (it["id"], list_id, parent_id, it.get("text") or "",
                  1 if it.get("done") else 0, it.get("note") or "",
                  pos, 1 if it.get("open", True) else 0,
@@ -447,7 +451,8 @@ class Store:
                  1 if it.get("pinned") else 0,
                  1 if it.get("note_pinned") else 0,
                  it.get("note_pos") or "",
-                 it.get("note_size") or ""))
+                 it.get("note_size") or "",
+                 it.get("due") or ""))
             self._save_items(conn, list_id, it["id"],
                              it.get("children") or [])
 
@@ -490,6 +495,7 @@ class Store:
             it.setdefault("open", True)
             it.setdefault("pinned", False)
             it.setdefault("note_pinned", False)
+            it.setdefault("due", "")
             out.append(it)
         return out
 

@@ -24,8 +24,9 @@ ALLOWED = {
     "set_list_hidden", "restore_list", "purge_list",
     "add_item", "set_text", "toggle_item", "set_open", "set_all_open",
     "toggle_pin", "delete_item", "move_task", "move_item",
-    "get_note", "set_note", "set_note_meta", "add_note_image",
-    "add_theme_image", "data_dir", "open_data_dir", "font_families",
+    "get_note", "set_note", "set_note_meta", "add_note_image", "set_due",
+    "add_theme_image", "data_dir", "open_data_dir", "font_families", "gantt",
+    "search_items",
 }
 
 

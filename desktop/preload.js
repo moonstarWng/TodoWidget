@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld("todoApi", {
   notifyReady: (name) => ipcRenderer.send("ui:ready", name),
   onThemePayload: (callback) => ipcRenderer.on("theme:payload", (_event, payload) => callback(payload)),
   openManager: () => ipcRenderer.invoke("window:open-manager"),
+  openGantt: () => ipcRenderer.invoke("window:open-gantt"),
   openNote: (itemId) => ipcRenderer.invoke("window:open-note", itemId),
   pickNoteImage: () => ipcRenderer.invoke("note:pick-image"),
   viewImage: (relPath) => ipcRenderer.invoke("note:view-image", relPath),
@@ -35,5 +36,7 @@ contextBridge.exposeInMainWorld("todoApi", {
   downloadUpdate: () => ipcRenderer.invoke("update:download"),
   installUpdate: () => ipcRenderer.invoke("update:install"),
   onUpdateStatus: (callback) => ipcRenderer.on("update-status", (_event, status) => callback(status)),
+  popupMenu: (items, position) => ipcRenderer.invoke("menu:popup", items, position),
+  onMenuAction: (callback) => ipcRenderer.on("menu:action", (_event, id) => callback(id)),
   getPlatform: () => process.platform,
 });

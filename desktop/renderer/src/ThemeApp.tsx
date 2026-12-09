@@ -88,6 +88,7 @@ export default function ThemeApp() {
   const [dropping, setDropping] = useState(false);
   const [error, setError] = useState("");
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
+  const [imageAvg, setImageAvg] = useState<string | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const readyRef = useRef(false);
 
@@ -137,11 +138,25 @@ export default function ThemeApp() {
   useEffect(() => {
     if (form.mode !== "image" || !form.image) {
       setImageSize(null);
+      setImageAvg(null);
       return;
     }
     const image = new Image();
     image.onload = () => {
       setImageSize({ width: image.naturalWidth, height: image.naturalHeight });
+      try {
+        // 取图上的平均色, 自动文字色和纯色列表底图都按它算
+        const canvas = document.createElement("canvas");
+        canvas.width = 1;
+        canvas.height = 1;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.drawImage(image, 0, 0, 1, 1);
+        const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+        setImageAvg(`#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`);
+      } catch {
+        setImageAvg(null);
+      }
     };
     image.src = `todo-asset://local/${String(form.image).replace(/^\/+/, "")}`;
   }, [form.mode, form.image]);
@@ -208,20 +223,8 @@ export default function ThemeApp() {
   function autoBg(): string {
     if (form.mode === "gradient") return mixColor(form.grad_start, form.grad_end, 0.5);
     if (form.mode !== "image" || !form.image) return form.bg;
-    try {
-      const image = new Image();
-      image.src = `todo-asset://local/${String(form.image).replace(/^\/+/, "")}`;
-      const canvas = document.createElement("canvas");
-      canvas.width = 1;
-      canvas.height = 1;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return form.bg;
-      ctx.drawImage(image, 0, 0, 1, 1);
-      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-      return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-    } catch {
-      return form.bg;
-    }
+    if (imageAvg) return imageAvg;
+    return form.bg;
   }
 
   function onPreviewDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -293,8 +296,24 @@ export default function ThemeApp() {
   const title = editing ? "编辑配色" : "新建配色";
   const auto = bestTextColor(autoBg());
   const previewFg = form.fg || auto;
+  const previewFont = (() => {
+    const names = [form.font_cn, form.font_latin]
+      .map((value) => String(value || "").trim())
+      .filter(Boolean)
+      .map((name) => `"${name.replace(/"/g, "")}"`);
+    return names.length ? names.join(", ") : undefined;
+  })();
+
+  const radius = Math.max(0, Math.min(14, Number(form.radius) || 0));
+  const borderMode = String(form.border?.mode || "none");
+  const borderWidth = borderMode === "none"
+    ? 0
+    : Math.max(1, Number(form.border?.width) || 1);
+  const outerRadius = radius || (borderWidth ? borderWidth + 5 : 10);
+  const innerRadius = Math.max(0, outerRadius - borderWidth);
 
   let previewStyle: CSSProperties = { background: form.bg };
+  let imageStyle: CSSProperties | null = null;
   if (form.mode === "gradient") {
     previewStyle = { backgroundImage: gradientCss(form.grad_start, form.grad_end, form.grad_angle) };
   } else if (form.mode === "image" && form.image) {
@@ -306,13 +325,41 @@ export default function ThemeApp() {
       const scale = Math.max(150 / imageSize.width, 206 / imageSize.height) * zoom;
       size = `${Math.ceil(imageSize.width * scale)}px ${Math.ceil(imageSize.height * scale)}px`;
     }
-    previewStyle = {
+    imageStyle = {
       backgroundImage: `url(todo-asset://local/${String(form.image).replace(/^\/+/, "")})`,
       backgroundSize: size,
       backgroundPosition: `${50 + (Number(offset[0]) || 0) * 50}% ${50 + (Number(offset[1]) || 0) * 50}%`,
       backgroundRepeat: "no-repeat",
+      opacity: 1 - Math.min(0.6, Number(form.alpha) || 0),
     };
   }
+
+  // 列表底图: 磨砂 / 纯色 / 不铺, 只有图片模式有这一项
+  let scrimStyle: CSSProperties | null = null;
+  if (form.mode === "image" && form.image) {
+    if (form.scrim === "solid") {
+      scrimStyle = { background: mixColor(autoBg(), "#000000", 0.4) };
+    } else if (form.scrim === "frost") {
+      scrimStyle = {
+        background: "rgba(255, 255, 255, .14)",
+        backdropFilter: "blur(6px) saturate(1.05)",
+      };
+    }
+  }
+
+  const shellStyle: CSSProperties = { padding: borderWidth, borderRadius: outerRadius };
+  if (borderMode === "gradient") {
+    shellStyle.backgroundImage =
+      `linear-gradient(135deg, ${form.border.color}, ${form.border.color2 || form.border.color})`;
+  } else if (borderWidth) {
+    shellStyle.background = form.border.color;
+  }
+
+  const barsBack = form.bars_grad
+    ? mixColor(form.bars_color, form.bars_color2 || form.bars_color, 0.5)
+    : form.bars_color;
+  const barsFg = form.bars_split ? bestTextColor(barsBack) : previewFg;
+  previewStyle = { ...previewStyle, borderRadius: innerRadius, fontFamily: previewFont };
   const barStyle: CSSProperties = form.bars_grad
     ? { backgroundImage: gradientCss(form.bars_color, form.bars_color2 || form.bars_color, form.bars_angle) }
     : { background: form.bars_color };
@@ -393,27 +440,31 @@ export default function ThemeApp() {
 
           <div className="theme-section">
             <div className="theme-section-title">预览</div>
-            <div
-              ref={previewRef}
-              className={`theme-preview${dropping ? " dropping" : ""}`}
-              style={previewStyle}
-              onPointerDown={onPreviewDown}
-            >
-              {form.bars_split ? (
-                <div className="theme-preview-bars" style={barStyle}>
-                  <span className="theme-preview-dot" style={{ background: form.accent }} />
-                  <span className="theme-preview-bar-title" style={{ color: previewFg }}>待办清单</span>
+            <div className="theme-preview-shell" style={shellStyle}>
+              <div
+                ref={previewRef}
+                className={`theme-preview${dropping ? " dropping" : ""}`}
+                style={previewStyle}
+                onPointerDown={onPreviewDown}
+              >
+                {imageStyle ? <div className="theme-preview-image" style={imageStyle} /> : null}
+                {scrimStyle ? <div className="theme-preview-scrim" style={scrimStyle} /> : null}
+                {form.bars_split ? (
+                  <div className="theme-preview-bars" style={barStyle}>
+                    <span className="theme-preview-dot" style={{ background: form.accent }} />
+                    <span className="theme-preview-bar-title" style={{ color: barsFg }}>待办清单</span>
+                  </div>
+                ) : null}
+                <div className="theme-preview-body" style={{ color: previewFg }}>
+                  <span
+                    className="theme-preview-box"
+                    style={{ background: form.accent }}
+                  />
+                  <span>今天要做的事</span>
                 </div>
-              ) : null}
-              <div className="theme-preview-body" style={{ color: previewFg }}>
-                <span
-                  className="theme-preview-box"
-                  style={{ background: form.accent }}
-                />
-                <span>今天要做的事</span>
-              </div>
-              <div className="theme-preview-foot" style={form.bars_split ? barStyle : undefined}>
-                <span style={{ color: previewFg }}>＋ 新建</span>
+                <div className="theme-preview-foot" style={form.bars_split ? barStyle : undefined}>
+                  <span style={{ color: barsFg }}>＋ 新建</span>
+                </div>
               </div>
             </div>
             <p className="theme-hint">
@@ -644,7 +695,7 @@ export default function ThemeApp() {
                 />
                 <div
                   className="theme-fg-sample"
-                  style={{ background: form.bg, color: previewFg }}
+                  style={{ background: form.bg, color: previewFg, fontFamily: previewFont }}
                 >
                   文字颜色示例 Aa 123
                 </div>

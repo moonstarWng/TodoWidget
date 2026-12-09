@@ -179,6 +179,11 @@
   text-overflow: ellipsis;
 }
 
+.theme-preview-shell {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 10px;
+}
 .theme-preview {
   position: relative;
   width: 150px;
@@ -190,6 +195,17 @@
   user-select: none;
 }
 .theme-preview.dropping { cursor: grabbing; }
+.theme-preview-image,
+.theme-preview-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.theme-preview-image { z-index: 0; }
+.theme-preview-scrim { z-index: 1; }
+.theme-preview-bars,
+.theme-preview-body,
+.theme-preview-foot { position: relative; z-index: 2; }
 .theme-preview-bars {
   height: 26px;
   display: flex;

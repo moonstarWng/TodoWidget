@@ -11,6 +11,7 @@
 import base64
 import json
 import os
+import re
 import shutil
 from datetime import datetime
 
@@ -453,6 +454,9 @@ class WebBackend:
                     spec.get("start") or "#17181d", spec.get("end") or "#2a2a40"),
                 "accent": spec.get("accent") or "#5b9cff",
                 "bars": "",
+                "start": spec.get("start") or "#17181d",
+                "end": spec.get("end") or "#2a2a40",
+                "angle": spec.get("angle") or "vertical",
             })
         return out
 
@@ -502,6 +506,7 @@ class WebBackend:
             "pinned": bool(it.get("pinned")),
             "created": it.get("created_at") or "",
             "completed": it.get("completed_at") or "",
+            "due": it.get("due") or "",
             "note": bool((it.get("note") or "").strip()),
             "note_pinned": bool(it.get("note_pinned")),
             "note_pos": it.get("note_pos") or "",
@@ -516,6 +521,133 @@ class WebBackend:
     def bootstrap(self):
         """页面加载时拉一次全量数据"""
         return self.state()
+
+    # ---------------- 搜索 ----------------
+    @staticmethod
+    def _note_display(text):
+        """把便签正文压成适合搜索和摘要的单行文本
+
+        图片语法 ![说明](路径) 换成「（图片）」，避免路径里的文字误命中；
+        所有空白（含换行）合并成一个空格，摘要才不会一换行就断掉。
+
+        :param text: 便签原始正文
+        :return: 处理后的单行文本
+        """
+        plain = re.sub(r"!\[[^\]]*\]\([^)]*\)", "（图片）", text or "")
+        return re.sub(r"\s+", " ", plain).strip()
+
+    @staticmethod
+    def _note_excerpt(text, index, length):
+        """截取关键词附近的一小段便签原文
+
+        :param text: _note_display 处理后的单行文本
+        :param index: 关键词在文本里的起始位置
+        :param length: 关键词长度
+        :return: 带省略号的摘要
+        """
+        start = max(0, index - 14)
+        end = min(len(text), index + length + 22)
+        head = "…" if start > 0 else ""
+        tail = "…" if end < len(text) else ""
+        return head + text[start:end] + tail
+
+    def search_items(self, query):
+        """在当前清单里按标题 + 便签内容搜索任务
+
+        结果按清单原有顺序返回，每条带从根到父级的路径；标题没命中、
+        只有便签命中时，再附一段围绕关键词的便签摘要。
+
+        :param query: 搜索关键词，大小写不敏感
+        :return: {query, total, hits: [{id, text, done, path, note_excerpt}]}
+        """
+        keyword = (query or "").strip()
+        if not keyword:
+            return {"query": "", "total": 0, "hits": []}
+        needle = keyword.lower()
+        lst = self.store.current_list() or {}
+        hits = []
+
+        def walk(nodes, trail):
+            for it in nodes:
+                title = it.get("text") or ""
+                note = self._note_display(it.get("note"))
+                title_hit = needle in title.lower()
+                note_hit = needle in note.lower()
+                if title_hit or note_hit:
+                    excerpt = ""
+                    if note_hit and not title_hit:
+                        excerpt = self._note_excerpt(
+                            note, note.lower().find(needle), len(needle))
+                    hits.append({
+                        "id": it["id"],
+                        "text": title,
+                        "done": bool(it.get("done")),
+                        "due": it.get("due") or "",
+                        "path": list(trail),
+                        "note_excerpt": excerpt,
+                    })
+                walk(it.get("children") or [], trail + [title])
+
+        walk(lst.get("items") or [], [])
+        return {"query": keyword, "total": len(hits), "hits": hits}
+
+    # ---------------- 甘特图 ----------------
+    def gantt(self):
+        """甘特图数据: 所有清单(已删除的除外)里的任务, 按树顺序平铺
+
+        已完成任务: created_at -> completed_at;
+        未完成任务: created_at -> 现在, 标成进行中。
+        老数据缺创建/完成时间时, 用能拿到的时间兜底, 保证每根进度条都有起止。
+
+        :return: {tasks: [...], today: 'YYYY-MM-DD HH:MM:SS', count: n}
+        """
+        today = now_str()
+        tasks = []
+
+        def walk(items, list_info, depth, parent_id=""):
+            for it in items:
+                created = str(it.get("created_at") or "").strip()
+                completed = str(it.get("completed_at") or "").strip()
+                done = bool(it.get("done"))
+                if done:
+                    start = created or completed or today
+                    end = completed or start
+                    status = "done"
+                else:
+                    start = created or today
+                    end = today
+                    status = "pending"
+                if start > end:
+                    start, end = end, start
+                tasks.append({
+                    "id": it["id"],
+                    "text": it.get("text") or "",
+                    "list_id": list_info["id"],
+                    "list_name": list_info["name"],
+                    "list_color": list_info["color"],
+                    "hidden": list_info["hidden"],
+                    "depth": depth,
+                    "parent_id": parent_id,
+                    "created": created,
+                    "completed": completed,
+                    "start": start,
+                    "end": end,
+                    "done": done,
+                    "status": status,
+                })
+                walk(it.get("children") or [], list_info, depth + 1, it["id"])
+
+        for lst in self.store.lists:
+            if lst.get("deleted_at"):
+                continue
+            info = {
+                "id": lst["id"],
+                "name": lst["name"],
+                "color": lst.get("color") or LIST_COLORS[0],
+                "hidden": bool(lst.get("hidden")),
+            }
+            walk(lst["items"], info, 0)
+        return {"tasks": tasks, "today": today, "count": len(tasks)}
 
     # ---------------- 清单 ----------------
     def select_list(self, list_id):
@@ -774,8 +906,31 @@ class WebBackend:
         return {"id": item_id, "title": item.get("text") or "",
                 "text": item.get("note") or "",
                 "pinned": bool(item.get("note_pinned")),
+                "done": bool(item.get("done")),
+                "created": item.get("created_at") or "",
+                "completed": item.get("completed_at") or "",
+                "due": item.get("due") or "",
                 "pos": item.get("note_pos") or "",
                 "size": item.get("note_size") or ""}
+
+    def set_due(self, item_id, due):
+        """设置或清除任务的预期完成日期
+
+        :param item_id: 任务 id
+        :param due: YYYY-MM-DD；空字符串表示清除预期
+        """
+        item = self.store.find_item(item_id)
+        if item is None:
+            return self.state()
+        text = str(due or "").strip()
+        if text:
+            try:
+                datetime.strptime(text, "%Y-%m-%d")
+            except ValueError:
+                return self.state()
+        item["due"] = text
+        self.store.save()
+        return self.state()
 
     def set_note(self, item_id, text):
         """保存便签文字

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, loadState, notifyReady } from "./api";
 import { applyPalette } from "./palette";
-import type { State, UpdateStatus } from "./types";
+import type { NativeMenuItem, State, UpdateStatus } from "./types";
 import "./settings.css";
 
 const TABS = [
@@ -39,8 +39,9 @@ function LookPanel(props: {
   run: RunFn;
   onNewTheme: () => void;
   onEditTheme: (theme: Record<string, any>) => void;
+  onThemeMenu: (theme: ThemeSwatch) => void;
 }) {
-  const { state, run, onNewTheme, onEditTheme } = props;
+  const { state, run, onNewTheme, onEditTheme, onThemeMenu } = props;
   const themeKey = String(state.conf.theme || "dark");
   const showStat = Boolean(state.conf.show_stat);
   const customs = Array.isArray(state.conf.themes)
@@ -51,23 +52,16 @@ function LookPanel(props: {
     : [];
   const accent = state.conf.accent ? String(state.conf.accent) : "";
 
-  function toggleFavorite(key: string) {
-    const next = favorites.includes(key)
-      ? favorites.filter((item) => item !== key)
-      : [...favorites, key];
-    run("set_conf", { favorites: next });
-  }
-
   function themeCell(theme: ThemeSwatch) {
     return (
       <button
         key={theme.key}
         className={`theme-cell${theme.key === themeKey ? " active" : ""}`}
-        title={`${theme.name}（右键收藏）`}
+        title={`${theme.name}（右键：复制 / 删除 / 编辑 / 收藏）`}
         onClick={() => run("set_conf", { theme: theme.key })}
         onContextMenu={(event) => {
           event.preventDefault();
-          toggleFavorite(theme.key);
+          onThemeMenu(theme);
         }}
       >
         <span className="theme-swatch" style={{ background: theme.bg }}>
@@ -89,14 +83,14 @@ function LookPanel(props: {
   return (
     <>
       <h3>我的收藏</h3>
-      <p className="note">在任意配色上右键可以收藏 / 取消收藏。</p>
+      <p className="note">在任意配色上右键可以复制 / 编辑 / 删除 / 收藏。</p>
       {favoriteThemes.length ? (
         <div className="theme-grid">{favoriteThemes.map(themeCell)}</div>
       ) : (
         <p className="note">还没有收藏</p>
       )}
       <h3>配色</h3>
-      <p className="note">点色块直接换；渐变和自定义配色都会列在这里。</p>
+      <p className="note">点色块直接换；右键可以复制、编辑、删除或收藏。</p>
       <div className="theme-grid">{state.theme_swatches.map(themeCell)}</div>
       <h3>强调色</h3>
       <div className="accent-row">
@@ -127,7 +121,20 @@ function LookPanel(props: {
       {customs.length ? (
         <div className="custom-list">
           {customs.map((theme) => (
-            <div className="custom-row" key={String(theme.id)}>
+            <div
+              className="custom-row"
+              key={String(theme.id)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                onThemeMenu({
+                  key: `custom:${String(theme.id)}`,
+                  name: theme.name || "自定义",
+                  kind: "custom",
+                  bg: theme.bg || "#1b1d24",
+                  accent: theme.accent || "#5b9cff",
+                });
+              }}
+            >
               <span className="custom-dot" style={{ background: theme.accent || "#5b9cff" }} />
               <span className="custom-name">{theme.name || "自定义"}</span>
               <button className="mini" onClick={() => onEditTheme(theme)}>编辑</button>
@@ -332,6 +339,7 @@ export default function SettingsApp() {
   const [tab, setTab] = useState("look");
   const [error, setError] = useState("");
   const [resetConfirm, setResetConfirm] = useState(false);
+  const nativeMenuActions = useRef(new Map<string, () => void>());
   const readyRef = useRef(false);
 
   useEffect(() => {
@@ -378,6 +386,132 @@ export default function SettingsApp() {
     await window.todoApi?.openThemeEditor({ theme });
   }
 
+  /** 收藏了的配色键 */
+  function favoritesOf(current: State | null): string[] {
+    return current && Array.isArray(current.conf.favorites)
+      ? (current.conf.favorites as string[])
+      : [];
+  }
+
+  /** 全部自定义配色 */
+  function customThemes(): Array<Record<string, any>> {    if (!state) return [];
+    return Array.isArray(state.conf.themes)
+      ? (state.conf.themes as Array<Record<string, any>>)
+      : [];
+  }
+
+  /** 找某个格子对应的自定义配色数据（自带配色没有） */
+  function customThemeOf(theme: ThemeSwatch): Record<string, any> | undefined {
+    if (theme.kind !== "custom") return undefined;
+    const id = theme.key.slice("custom:".length);
+    return customThemes().find((item) => String(item.id) === id);
+  }
+
+  /** 复制一份配色: 自定义的整套复制, 自带/渐变的按色块建一份新的 */
+  function copyTheme(theme: ThemeSwatch) {
+    const source = customThemeOf(theme);
+    if (source) {
+      const seed: Record<string, any> = {
+        ...source,
+        name: `${source.name || theme.name || "自定义"} 副本`,
+      };
+      delete seed.id;
+      void openEditor(seed);
+      return;
+    }
+    const seed: Record<string, any> = {
+      name: `${theme.name} 副本`,
+      mode: theme.kind === "gradient" ? "gradient" : "solid",
+      accent: theme.accent,
+    };
+    if (theme.kind === "gradient") {
+      seed.grad_start = theme.start || "#1b2030";
+      seed.grad_end = theme.end || "#3a2a52";
+      seed.grad_angle = theme.angle || "vertical";
+    } else {
+      seed.bg = typeof theme.bg === "string" ? theme.bg : "#1b1d24";
+    }
+    if (theme.bars) {
+      seed.bars_split = true;
+      seed.bars_color = theme.bars;
+      seed.bars_color2 = theme.bars;
+    }
+    void openEditor(seed);
+  }
+
+  /** 编辑自定义配色（自带配色只能复制） */
+  function editTheme(theme: ThemeSwatch) {
+    const source = customThemeOf(theme);
+    if (source) void openEditor(source);
+  }
+
+  /** 删除自定义配色; 自带配色不允许删除 */
+  function deleteTheme(theme: ThemeSwatch) {
+    if (!state || theme.kind !== "custom") return;
+    if (!window.confirm(`删除配色「${theme.name}」？`)) return;
+    const id = theme.key.slice("custom:".length);
+    const next = customThemes().filter((item) => String(item.id) !== id);
+    const patch: Record<string, unknown> = { themes: next };
+    if (String(state.conf.theme) === theme.key) patch.theme = "dark";
+    void run("set_conf", patch);
+  }
+
+  /** 收藏 / 取消收藏 */
+  function toggleThemeFavorite(theme: ThemeSwatch) {
+    if (!state) return;
+    const favorites = Array.isArray(state.conf.favorites)
+      ? (state.conf.favorites as string[])
+      : [];
+    const next = favorites.includes(theme.key)
+      ? favorites.filter((item) => item !== theme.key)
+      : [...favorites, theme.key];
+    void run("set_conf", { favorites: next });
+  }
+
+  /**
+   * 用系统菜单弹配色菜单: 不受窗口边界限制, 出现在鼠标旁边
+   * @param items 菜单项
+   */
+  function openNativeMenu(items: Array<{ label: string; enabled?: boolean; action?: () => void }>) {
+    const actions = new Map<string, () => void>();
+    nativeMenuActions.current = actions;
+    const template: NativeMenuItem[] = items.map((item, index) => {
+      const id = `item${index}`;
+      if (item.action) actions.set(id, item.action);
+      return {
+        id,
+        label: item.label,
+        enabled: item.enabled !== false,
+        type: "normal",
+      };
+    });
+    void window.todoApi?.popupMenu(template);
+  }
+
+  /** 配色格子的右键菜单: 复制 / 删除 / 编辑 / 收藏 */
+  function showThemeMenu(theme: ThemeSwatch) {
+    const custom = theme.kind === "custom";
+    const favorite = favoritesOf(state).includes(theme.key);
+    openNativeMenu([
+      { label: "复制", action: () => copyTheme(theme) },
+      { label: "删除", enabled: custom, action: () => deleteTheme(theme) },
+      { label: "编辑", enabled: custom, action: () => editTheme(theme) },
+      {
+        label: favorite ? "取消收藏" : "收藏",
+        action: () => toggleThemeFavorite(theme),
+      },
+    ]);
+  }
+
+  // 系统菜单点了以后, 主进程把菜单项 id 发回来, 这里执行对应动作
+  useEffect(() => {
+    window.todoApi?.onMenuAction((id) => {
+      const action = nativeMenuActions.current.get(id);
+      nativeMenuActions.current.clear();
+      action?.();
+    });
+  }, []);
+
   useEffect(() => {
     if (window.location.hash.includes("editor=1")) {
       const timer = window.setTimeout(() => { void openEditor(null); }, 300);
@@ -419,6 +553,7 @@ export default function SettingsApp() {
                 run={run}
                 onNewTheme={() => openEditor(null)}
                 onEditTheme={(theme) => openEditor(theme)}
+                onThemeMenu={(theme) => showThemeMenu(theme)}
               />
             ) : null}
             {tab === "sort" ? <SortPanel state={state} run={run} /> : null}

@@ -6,8 +6,9 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import { invoke, loadState } from "./api";
+import { dayOf, dueInfo, nextMonday, offsetDay, pad } from "./dates";
 import { applyPalette } from "./palette";
-import type { Item, ListInfo, Skin, State } from "./types";
+import type { Item, ListInfo, NativeMenuItem, SearchHit, Skin, State } from "./types";
 
 type MenuItem = {
   label?: string;
@@ -20,6 +21,7 @@ type MenuItem = {
 
 type DialogState =
   | { kind: "prompt"; title: string; value: string; onOk: (value: string) => void }
+  | { kind: "date"; title: string; value: string; onOk: (value: string) => void }
   | { kind: "confirm"; message: string; onOk: () => void };
 
 type Group = {
@@ -72,14 +74,6 @@ function orderedRoots(items: Item[], mode: string, tab: "pending" | "done") {
   return [...pinned, ...normal];
 }
 
-function pad(n: number) {
-  return String(n).padStart(2, "0");
-}
-
-function dayOf(date: Date) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
 function fmtDay(day: string) {
   if (!day) return "未知日期";
   const today = dayOf(new Date());
@@ -87,6 +81,30 @@ function fmtDay(day: string) {
   if (day === today) return `今天 · ${day.slice(5)}`;
   if (day === yesterday) return `昨天 · ${day.slice(5)}`;
   return day;
+}
+
+/**
+ * 子树里有多少个超期任务（不含自己），给父级分组显示红点数字
+ * @param item 父级任务
+ * @param today 今天的 YYYY-MM-DD
+ */
+function subtreeOverdue(item: Item, today: string): number {
+  const walk = (items: Item[]): number =>
+    items.reduce((total, child) => {
+      const late = !child.done && Boolean(child.due) && child.due < today;
+      return total + (late ? 1 : 0) + walk(child.children);
+    }, 0);
+  return walk(item.children);
+}
+
+/** 当前清单里超期的任务总数 */
+function listOverdue(items: Item[], today: string): number {
+  const walk = (nodes: Item[]): number =>
+    nodes.reduce((total, item) => {
+      const late = !item.done && Boolean(item.due) && item.due < today;
+      return total + (late ? 1 : 0) + walk(item.children);
+    }, 0);
+  return walk(items);
 }
 
 function buildGroups(items: Item[]): Group[] {
@@ -157,6 +175,7 @@ function hexToRgba(hex: string, alpha: number): string {
 type RowProps = {
   item: Item;
   depth: number;
+  today: string;
   editing: string | null;
   selected: string | null;
   onToggle: (id: string) => void;
@@ -176,6 +195,8 @@ type RowProps = {
 function Row(props: RowProps) {
   const { item, depth, editing } = props;
   const hasKids = item.children.length > 0;
+  const due = dueInfo(item, props.today);
+  const lateKids = hasKids && !item.done ? subtreeOverdue(item, props.today) : 0;
   const classes = ["row"];
   if (hasKids) classes.push("group");
   if (item.done) classes.push("done");
@@ -244,6 +265,19 @@ function Row(props: RowProps) {
         </span>
       )}
       {item.pinned ? <span className="pin" title="置顶">📌</span> : null}
+      {due ? (
+        <span
+          className={`due ${due.kind}`}
+          title={`预期完成：${item.due}`}
+        >
+          {due.label}
+        </span>
+      ) : null}
+      {lateKids ? (
+        <span className="due-count" title={`${lateKids} 项子任务超期`}>
+          {lateKids}
+        </span>
+      ) : null}
       {hasKids ? <span className="leaf">{leafCount(item)}</span> : null}
     </div>
   );
@@ -264,6 +298,109 @@ function TreeItem(props: RowProps): JSX.Element {
           ))
         : null}
     </>
+  );
+}
+
+/**
+ * 把命中的关键词包成高亮片段（大小写不敏感，支持一段文字里多次命中）
+ * @param text 原始文字
+ * @param query 关键词
+ */
+function highlightText(text: string, query: string): JSX.Element {
+  const keyword = query.trim();
+  if (!keyword) return <>{text}</>;
+  const lowerText = text.toLowerCase();
+  const lowerQuery = keyword.toLowerCase();
+  const nodes: JSX.Element[] = [];
+  let from = 0;
+  let key = 0;
+  let index = lowerText.indexOf(lowerQuery, from);
+  while (index >= 0) {
+    if (index > from) nodes.push(<span key={key++}>{text.slice(from, index)}</span>);
+    nodes.push(
+      <span className="mark" key={key++}>
+        {text.slice(index, index + keyword.length)}
+      </span>
+    );
+    from = index + keyword.length;
+    index = lowerText.indexOf(lowerQuery, from);
+  }
+  if (from < text.length) nodes.push(<span key={key++}>{text.slice(from)}</span>);
+  return <>{nodes}</>;
+}
+
+type HitRowProps = {
+  hit: SearchHit;
+  query: string;
+  today: string;
+  current: boolean;
+  selected: boolean;
+  onPick: (hit: SearchHit) => void;
+  onToggle: (id: string) => void;
+  onOpenNote: (id: string) => void;
+  onContext: (event: ReactMouseEvent, id: string) => void;
+};
+
+/**
+ * 搜索结果行：拍平显示（不带缩进和展开箭头），
+ * 第二行灰字给出父级路径；便签命中时后面接一段带高亮的原文摘要。
+ * @param props 搜索结果、当前项/选中状态和行操作回调
+ */
+function HitRow(props: HitRowProps): JSX.Element {
+  const { hit, query } = props;
+  const classes = ["row", "hit"];
+  if (hit.done) classes.push("done");
+  if (props.current) classes.push("current");
+  if (props.selected) classes.push("selected");
+  const crumb = hit.path.join(" › ");
+  const due = dueInfo(hit, props.today);
+  return (
+    <div
+      className={classes.join(" ")}
+      data-search-id={hit.id}
+      onClick={() => props.onPick(hit)}
+      onDoubleClick={(event) => {
+        const target = event.target as HTMLElement;
+        if (target.closest("button, .box")) return;
+        event.stopPropagation();
+        props.onOpenNote(hit.id);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        props.onPick(hit);
+        props.onContext(event, hit.id);
+      }}
+    >
+      <button
+        className={`box${hit.done ? " on" : ""}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onToggle(hit.id);
+        }}
+        tabIndex={-1}
+      />
+      <div className="hit-main">
+        <span className="text">{highlightText(hit.text, query)}</span>
+        {crumb || hit.note_excerpt ? (
+          <div className="crumb">
+            {crumb ? <span>{crumb}</span> : null}
+            {crumb && hit.note_excerpt ? " " : null}
+            {hit.note_excerpt ? (
+              <>
+                <span className="note-ico">▤</span>{" "}
+                {highlightText(hit.note_excerpt, query)}
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+      {due ? (
+        <span className={`due ${due.kind}`} title={`预期完成：${hit.due}`}>
+          {due.label}
+        </span>
+      ) : null}
+      {hit.done ? <span className="fold-tag">已完成</span> : null}
+    </div>
   );
 }
 
@@ -373,7 +510,6 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [dialogValue, setDialogValue] = useState("");
   const [toast, setToast] = useState("");
@@ -384,10 +520,24 @@ export default function App() {
   const dragRef = useRef<{ id: string; active: boolean; startX: number; startY: number } | null>(null);
   const dropRef = useRef<DropTarget | null>(null);
   const lastClickRef = useRef<{ id: string; time: number } | null>(null);
+  const nativeMenuActions = useRef(new Map<string, () => void>());
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTargetState] = useState<DropTarget | null>(null);
   const [frameSize, setFrameSize] = useState({ width: 0, height: 0 });
   const [imageSizes, setImageSizes] = useState<Record<string, { width: number; height: number }>>({});
+  const [today, setToday] = useState(dayOf(new Date()));
+  // 搜索栏: 打开状态、关键词、命中和当前定位项
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [searchEcho, setSearchEcho] = useState("");
+  const [searchCurrent, setSearchCurrent] = useState<string | null>(null);
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchTimer = useRef(0);
+  const searchSeq = useRef(0);
+  const searchComposing = useRef(false);
+  const searchListId = useRef("");
 
   // 窗口内容区大小: 图片皮肤按 cover 裁切要用
   useEffect(() => {
@@ -400,6 +550,17 @@ export default function App() {
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
+  }, []);
+
+  // 跨天 / 窗口重新获得焦点时刷新“今天”，超期标记才不会是昨天的
+  useEffect(() => {
+    const tick = () => setToday(dayOf(new Date()));
+    const timer = window.setInterval(tick, 60_000);
+    window.addEventListener("focus", tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", tick);
+    };
   }, []);
 
   const imageSkinUrl = (() => {
@@ -434,7 +595,8 @@ export default function App() {
         setError("");
       } catch {
         if (!alive) return;
-        setError("后端未连接，正在重试…");
+        // 后端还在后台启动, 先把窗口显示出来
+        setError("正在启动…");
         timer = window.setTimeout(boot, 1500);
       }
     };
@@ -443,6 +605,7 @@ export default function App() {
     window.todoApi?.onStateChanged((next) => {
       setState(next);
       applyPalette(next.palette);
+      setError("");
     });
     return () => {
       alive = false;
@@ -461,6 +624,111 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [dialog]);
+
+  // Ctrl+F 打开搜索栏：折叠状态下先把窗口展开
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f") return;
+      if (dialog) return;
+      event.preventDefault();
+      if (folded) void unfoldForSearch();
+      setSearchOpen(true);
+      setSearchFocusTick((tick) => tick + 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dialog, folded]);
+
+  // 点了命中行以后焦点不在输入框里，Esc 也要能关搜索
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || dialog) return;
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest("input, textarea, [contenteditable='true']")) return;
+      event.preventDefault();
+      closeSearch();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [searchOpen, dialog]);
+
+  // 搜索栏渲染出来以后再聚焦。首帧可能还在 boot 占位，等数据到了再补一次；
+  // 按键当下 ref 还是空的，直接 focus 会落空。
+  useEffect(() => {
+    if (!searchOpen || folded) return;
+    searchInputRef.current?.focus();
+    searchInputRef.current?.select();
+  }, [searchOpen, searchFocusTick, folded, state !== null]);
+
+  // 关键词变化后去后端搜标题 + 便签内容（90ms 防抖，输入快了不重复问）
+  useEffect(() => {
+    if (!searchOpen) return;
+    const keyword = searchQuery.trim();
+    if (!keyword) {
+      setSearchHits([]);
+      setSearchEcho("");
+      setSearchCurrent(null);
+      return;
+    }
+    window.clearTimeout(searchTimer.current);
+    const seq = ++searchSeq.current;
+    // 中文输入法还没上屏时先别搜，等组合结束再发（否则会闪一下拼音的 0 结果）
+    const attempt = () => {
+      if (searchComposing.current) {
+        searchTimer.current = window.setTimeout(attempt, 120);
+        return;
+      }
+      invoke<{ hits: SearchHit[] }>("search_items", keyword)
+        .then((result) => {
+          if (seq !== searchSeq.current) return;
+          const hits = result.hits || [];
+          setSearchHits(hits);
+          setSearchEcho(keyword);
+          setSearchCurrent((prev) =>
+            prev && hits.some((hit) => hit.id === prev) ? prev : hits[0]?.id ?? null
+          );
+        })
+        .catch((err) => {
+          if (seq !== searchSeq.current) return;
+          setSearchHits([]);
+          setSearchEcho(keyword);
+          setSearchCurrent(null);
+          showToast(`搜索失败：${(err as Error).message}`);
+        });
+    };
+    searchTimer.current = window.setTimeout(attempt, 90);
+    return () => window.clearTimeout(searchTimer.current);
+  }, [searchOpen, searchQuery, state]);
+
+  // 当前定位项变了就滚到可见位置
+  useEffect(() => {
+    if (!searchOpen || !searchCurrent) return;
+    const row = rowsRef.current?.querySelector<HTMLElement>(".row.hit.current");
+    if (row) row.scrollIntoView({ block: "nearest" });
+  }, [searchCurrent, searchHits, searchOpen]);
+
+  // 切到别的清单就收起搜索，避免结果指向另一个清单
+  useEffect(() => {
+    if (!state) return;
+    if (!searchListId.current) {
+      searchListId.current = state.current;
+      return;
+    }
+    if (state.current !== searchListId.current) {
+      searchListId.current = state.current;
+      closeSearch();
+    }
+  }, [state?.current]);
+
+  // 系统菜单里点了某一项: 主进程把 id 发回来, 这里执行对应动作
+  useEffect(() => {
+    window.todoApi?.onMenuAction((id) => {
+      const action = nativeMenuActions.current.get(id);
+      nativeMenuActions.current.clear();
+      action?.();
+    });
+  }, []);
 
   useEffect(() => {
     const onPointerDown = () => {
@@ -512,14 +780,34 @@ export default function App() {
     }
   }
 
-  function openMenu(x: number, y: number, items: MenuItem[]) {
-    const width = 200;
-    const height = items.reduce((total, item) => total + (item.separator ? 9 : 30), 16);
-    setMenu({
-      x: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
-      items,
+  /**
+   * 用系统菜单弹菜单: 不受窗口边界限制
+   * @param items 菜单项
+   * @param position 固定弹出位置(窗口内坐标); 不传就跟着鼠标
+   */
+  function openNativeMenu(
+    items: MenuItem[],
+    position?: { x: number; y: number }
+  ) {
+    const actions = new Map<string, () => void>();
+    nativeMenuActions.current = actions;
+    const template: NativeMenuItem[] = [];
+    items.forEach((item, index) => {
+      if (item.separator) {
+        template.push({ type: "separator" });
+        return;
+      }
+      const id = `item${index}`;
+      if (item.action) actions.set(id, item.action);
+      template.push({
+        id,
+        label: item.label || "",
+        enabled: !item.disabled,
+        type: item.checked === undefined ? "normal" : "checkbox",
+        checked: Boolean(item.checked),
+      });
     });
+    void window.todoApi?.popupMenu(template, position);
   }
 
   function askText(title: string, value: string, onOk: (value: string) => void) {
@@ -531,8 +819,30 @@ export default function App() {
     setDialog({ kind: "confirm", message, onOk });
   }
 
+  /**
+   * 打开「预期完成时间」对话框
+   * @param id 任务 id
+   */
+  function openDueDialog(id: string) {
+    const item = itemById(id);
+    if (!item) return;
+    const due = item.due || "";
+    setDialogValue(due);
+    setDialog({
+      kind: "date",
+      title: "预期完成时间",
+      value: due,
+      onOk: (value) => run("set_due", id, value),
+    });
+  }
+
   function submitDialog() {
     if (!dialog) return;
+    if (dialog.kind === "date") {
+      setDialog(null);
+      dialog.onOk(dialogValue);
+      return;
+    }
     if (dialog.kind === "prompt") {
       const value = dialogValue.trim();
       if (!value) return;
@@ -564,6 +874,32 @@ export default function App() {
     };
     return find(currentList(state)?.items || []);
   }
+
+  /** 删除任务前先弹确认框（右键菜单和 Delete 键共用） */
+  function confirmDelete(id: string) {
+    const item = itemById(id);
+    if (!item) return;
+    askConfirm(
+      item.children.length
+        ? `删除「${item.text}」及它的子项？`
+        : `删除「${item.text}」？`,
+      () => run("delete_item", id)
+    );
+  }
+
+  // 选中任务后按 Delete 直接删（正在输入时不抢按键）
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" || event.ctrlKey || event.altKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest("input, textarea, [contenteditable='true']")) return;
+      if (!selected || dialog) return;
+      event.preventDefault();
+      confirmDelete(selected);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected, dialog, state]);
 
   function updateDrop(target: DropTarget | null) {
     dropRef.current = target;
@@ -687,6 +1023,7 @@ export default function App() {
   }
 
   async function addItem() {
+    if (searchOpen) closeSearch();
     if (tab !== "pending") {
       setTab("pending");
       await run("set_conf", { tab: "pending" });
@@ -696,6 +1033,7 @@ export default function App() {
   }
 
   async function addChild(id: string) {
+    if (searchOpen) closeSearch();
     if (tab !== "pending") {
       setTab("pending");
       await run("set_conf", { tab: "pending" });
@@ -709,6 +1047,79 @@ export default function App() {
     setFolded(next);
     await window.todoApi?.setFolded(next, next ? foldedBarWidth() : 0);
     await run("set_conf", { collapsed: next });
+  }
+
+  /** 收起状态下按 Ctrl+F：先把窗口展开，搜索栏才露得出来 */
+  async function unfoldForSearch() {
+    setFolded(false);
+    await window.todoApi?.setFolded(false, 0);
+    await run("set_conf", { collapsed: false });
+  }
+
+  /** 关掉搜索栏并清空关键词，列表恢复原样 */
+  function closeSearch() {
+    searchSeq.current += 1;
+    window.clearTimeout(searchTimer.current);
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchHits([]);
+    setSearchEcho("");
+    setSearchCurrent(null);
+  }
+
+  /**
+   * 找某个任务的祖先 id 链（从根到父级）
+   * @param id 任务 id
+   */
+  function parentChainOf(id: string): string[] {
+    if (!state) return [];
+    const walk = (items: Item[], trail: string[]): string[] | null => {
+      for (const item of items) {
+        if (item.id === id) return trail;
+        const found = walk(item.children, [...trail, item.id]);
+        if (found) return found;
+      }
+      return null;
+    };
+    return walk(currentList(state).items, []) || [];
+  }
+
+  /**
+   * 展开任务的父级并选中它（搜索结果定位、搜索里重命名时用）
+   * @param id 任务 id
+   */
+  async function revealTask(id: string) {
+    // 命中项在已完成里而当前停在未完成页时，先翻到对应页签，不然收完搜索还是看不到
+    const target = itemById(id);
+    if (target?.done && tab !== "done") {
+      setTab("done");
+      await run("set_conf", { tab: "done" });
+    }
+    for (const parentId of parentChainOf(id)) {
+      const parent = itemById(parentId);
+      if (parent && !parent.open) await run("set_open", parentId, true);
+    }
+    setSelected(id);
+  }
+
+  /**
+   * 点搜索结果：定位到该任务（父级自动展开），搜索栏保持打开
+   * @param hit 命中的任务
+   */
+  async function pickSearchHit(hit: SearchHit) {
+    setSearchCurrent(hit.id);
+    await revealTask(hit.id);
+  }
+
+  /**
+   * 在命中之间循环切换（Enter / ↓ 下一条，Shift+Enter / ↑ 上一条）
+   * @param delta 1 下一条，-1 上一条
+   */
+  function stepSearch(delta: number) {
+    if (!searchHits.length) return;
+    const index = searchHits.findIndex((hit) => hit.id === searchCurrent);
+    const next = (Math.max(0, index) + delta + searchHits.length) % searchHits.length;
+    setSearchCurrent(searchHits[next].id);
   }
 
   function openListMenu(event: ReactMouseEvent<HTMLElement>) {
@@ -745,17 +1156,23 @@ export default function App() {
       label: extra ? `清单管理…（${extra} 项已隐藏/删除）` : "清单管理…",
       action: () => window.todoApi?.openManager(),
     });
-    openMenu(rect.left, rect.bottom + 2, items);
+    items.push({
+      label: "甘特图…",
+      action: () => window.todoApi?.openGantt(),
+    });
+    // 顶部这个是下拉菜单: 固定在标题按钮下面, 不跟鼠标
+    openNativeMenu(items, { x: rect.left, y: rect.bottom + 2 });
   }
 
   function openHeaderMenu(event: ReactMouseEvent) {
     event.preventDefault();
     if (!state) return;
     const conf = state.conf;
-    openMenu(event.clientX, event.clientY, [
+    openNativeMenu([
       { label: "设置…", action: () => window.todoApi?.openSettings() },
       { separator: true },
       { label: "清单管理…", action: () => window.todoApi?.openManager() },
+      { label: "甘特图…", action: () => window.todoApi?.openGantt() },
       { label: "隐藏", action: () => window.todoApi?.hide() },
       { separator: true },
       {
@@ -778,13 +1195,29 @@ export default function App() {
   }
 
   function openRowMenu(event: ReactMouseEvent, id: string) {
+    event.preventDefault();
     const item = itemById(id);
     if (!item || !state) return;
     const manual = sortModeFor(item.done ? "done" : "pending") === "manual";
-    openMenu(event.clientX, event.clientY, [
+    openNativeMenu([
       { label: "新建任务", action: addItem },
       { label: "新建子任务", action: () => addChild(id) },
-      { label: "重命名", action: () => setEditing(id) },
+      {
+        label: "重命名",
+        action: () => {
+          if (!searchOpen) {
+            setEditing(id);
+            return;
+          }
+          // 搜索结果里没有原地编辑框：先收起搜索、展开父级再改名
+          closeSearch();
+          void revealTask(id).then(() => setEditing(id));
+        },
+      },
+      {
+        label: item.due ? `预期完成：${item.due}…` : "设置预期完成时间…",
+        action: () => openDueDialog(id),
+      },
       {
         label: item.pinned ? "取消钉住" : "钉到最前",
         action: () => run("toggle_pin", id),
@@ -803,12 +1236,7 @@ export default function App() {
       {
         label: "删除",
         danger: true,
-        action: () => askConfirm(
-          item.children.length
-            ? `删除「${item.text}」及它的子项？`
-            : `删除「${item.text}」？`,
-          () => run("delete_item", id)
-        ),
+        action: () => confirmDelete(id),
       },
       { separator: true },
       { label: "全部展开", action: () => run("set_all_open", true) },
@@ -816,7 +1244,29 @@ export default function App() {
     ]);
   }
 
-  async function onGripDown(event: ReactPointerEvent<HTMLDivElement>) {
+  /** 右键列表空白处: 面板也能弹出菜单，不用非得点在某一条上 */
+  function openBlankMenu(event: ReactMouseEvent) {
+    event.preventDefault();
+    openNativeMenu([
+      { label: "新建任务", action: addItem },
+      { separator: true },
+      { label: "全部展开", action: () => setAllOpen(true) },
+      { label: "全部折叠", action: () => setAllOpen(false) },
+      { separator: true },
+      { label: "清单管理…", action: () => window.todoApi?.openManager() },
+      { label: "甘特图…", action: () => window.todoApi?.openGantt() },
+    ]);
+  }
+
+  /**
+   * 拖右下角斜纹 / 右边 / 下边改窗口大小
+   * @param event 按下事件
+   * @param mode se 同时改宽高，e 只改宽，s 只改高
+   */
+  async function onGripDown(
+    event: ReactPointerEvent<HTMLDivElement>,
+    mode: "se" | "e" | "s" = "se"
+  ) {
     event.preventDefault();
     const start = {
       x: event.clientX,
@@ -829,10 +1279,9 @@ export default function App() {
       const now = Date.now();
       if (now - last < 30) return;
       last = now;
-      window.todoApi?.resize(
-        start.w + (ev.clientX - start.x),
-        start.h + (ev.clientY - start.y)
-      );
+      const width = mode === "s" ? start.w : start.w + (ev.clientX - start.x);
+      const height = mode === "e" ? start.h : start.h + (ev.clientY - start.y);
+      window.todoApi?.resize(width, height);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -844,18 +1293,23 @@ export default function App() {
 
   if (!state) {
     return (
-      <div className="frame">
-        <div className="loading">{error || "正在连接后端…"}</div>
+      <div className="frame boot">
+        <div className="loading">
+          <span className="spinner" />
+          <span>{error || "正在启动…"}</span>
+        </div>
       </div>
     );
   }
 
   const list = currentList(state);
   const sortMode = sortModeFor(tab);
+  const overdueTotal = listOverdue(list.items, today);
   const progress = state.progress[1]
     ? Math.round((state.progress[0] / state.progress[1]) * 100)
     : 0;
   const rowProps: Omit<RowProps, "item" | "depth"> = {
+    today,
     editing,
     selected,
     onToggle: toggleItem,
@@ -1001,6 +1455,21 @@ export default function App() {
     pendingNodes.push(<TreeItem {...rowProps} key={item.id} item={item} depth={0} />);
   }
 
+  // 搜索栏展示用状态（命中回包前先显示「…」，避免一闪而过的“没有找到”）
+  const searchKeyword = searchQuery.trim();
+  const searchReady = searchKeyword !== "" && searchEcho === searchKeyword;
+  const shownHits = searchReady ? searchHits : [];
+  const hitIndex = searchHits.findIndex((hit) => hit.id === searchCurrent);
+  const hitCount = !searchReady
+    ? "…"
+    : searchHits.length
+      ? `${hitIndex + 1}/${searchHits.length}`
+      : "0";
+  const hitClass = !searchReady ? " all" : searchHits.length ? "" : " none";
+  const canStep = searchReady && searchHits.length > 0;
+  const pendingHits = shownHits.filter((hit) => !hit.done);
+  const doneHits = shownHits.filter((hit) => hit.done);
+
   return (
     <div
       className={frameClasses.join(" ")}
@@ -1024,7 +1493,12 @@ export default function App() {
           {!folded ? <span className="chev-down">▾</span> : null}
         </button>
         {!folded && state.conf.show_stat ? (
-          <span className="stat">{state.counts.pending} 项未完成</span>
+          <span className="stat">
+            {state.counts.pending} 项未完成
+            {overdueTotal ? (
+              <span className="overdue"> · {overdueTotal} 项超期</span>
+            ) : null}
+          </span>
         ) : null}
         <button className="fold no-drag" onClick={toggleFold} title={folded ? "展开" : "折叠"}>
           {folded ? "▾" : "▴"}
@@ -1033,6 +1507,82 @@ export default function App() {
 
       {!folded ? (
         <>
+          <div
+            className={`searchbar${searchOpen ? "" : " collapsed"}`}
+            aria-hidden={!searchOpen}
+          >
+            <div className="search-field">
+              <svg
+                className="search-ico"
+                width="13"
+                height="13"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              >
+                <circle cx="7" cy="7" r="4.4" />
+                <path d="M10.4 10.4 14 14" />
+              </svg>
+              <input
+                ref={searchInputRef}
+                className="search-input"
+                placeholder="搜索待办、便签…"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onCompositionStart={() => {
+                  searchComposing.current = true;
+                }}
+                onCompositionEnd={() => {
+                  searchComposing.current = false;
+                }}
+                onKeyDown={(event) => {
+                  event.stopPropagation();
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    stepSearch(event.shiftKey ? -1 : 1);
+                  } else if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    stepSearch(1);
+                  } else if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    stepSearch(-1);
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    closeSearch();
+                  }
+                }}
+              />
+            </div>
+            {searchKeyword ? (
+              <span
+                className={`hits${hitClass}`}
+                title={`共 ${searchHits.length} 个命中`}
+              >
+                {hitCount}
+              </span>
+            ) : null}
+            <button
+              className="nav"
+              disabled={!canStep}
+              title="上一个 (Shift+Enter)"
+              onClick={() => stepSearch(-1)}
+            >
+              ↑
+            </button>
+            <button
+              className="nav"
+              disabled={!canStep}
+              title="下一个 (Enter)"
+              onClick={() => stepSearch(1)}
+            >
+              ↓
+            </button>
+            <button className="nav nav-close" title="关闭 (Esc)" onClick={closeSearch}>
+              ✕
+            </button>
+          </div>
           <div className="progress">
             <i style={{ width: `${progress}%` }} />
           </div>
@@ -1077,9 +1627,60 @@ export default function App() {
               </>
             ) : null}
           </div>
-          <div className="rows" ref={rowsRef}>
+          <div
+            className="rows"
+            ref={rowsRef}
+            onContextMenu={(event) => {
+              // 行上的右键已经自己处理了, 这里只管空白处
+              if ((event.target as HTMLElement).closest(".row")) return;
+              openBlankMenu(event);
+            }}
+          >
             {error ? <div className="banner">{error}</div> : null}
-            {tab === "pending" ? (
+            {searchOpen && searchKeyword ? (
+              <>
+                {pendingHits.map((hit) => (
+                  <HitRow
+                    key={hit.id}
+                    hit={hit}
+                    query={searchKeyword}
+                    today={today}
+                    current={searchCurrent === hit.id}
+                    selected={selected === hit.id}
+                    onPick={(entry) => void pickSearchHit(entry)}
+                    onToggle={toggleItem}
+                    onOpenNote={(id) => window.todoApi?.openNote(id)}
+                    onContext={openRowMenu}
+                  />
+                ))}
+                {doneHits.length ? <div className="sep">已完成</div> : null}
+                {doneHits.map((hit) => (
+                  <HitRow
+                    key={hit.id}
+                    hit={hit}
+                    query={searchKeyword}
+                    today={today}
+                    current={searchCurrent === hit.id}
+                    selected={selected === hit.id}
+                    onPick={(entry) => void pickSearchHit(entry)}
+                    onToggle={toggleItem}
+                    onOpenNote={(id) => window.todoApi?.openNote(id)}
+                    onContext={openRowMenu}
+                  />
+                ))}
+                {!searchReady ? (
+                  <div className="empty">
+                    <i>搜索中…</i>
+                  </div>
+                ) : null}
+                {searchReady && searchHits.length === 0 ? (
+                  <div className="empty">
+                    <b>没有找到「{searchKeyword}」</b>
+                    <i>换个关键词，或检查是否在已完成里</i>
+                  </div>
+                ) : null}
+              </>
+            ) : tab === "pending" ? (
               <>
                 {pendingNodes}
                 {pending.length === 0 ? (
@@ -1140,33 +1741,17 @@ export default function App() {
         </>
       ) : null}
 
-      {menu ? (
+      {!folded && !state.conf.resize_locked ? (
         <>
-          <div className="menu-mask" onMouseDown={() => setMenu(null)} />
+          {/* 右边和下边各留一条能把窗口拉大拉小的把手 */}
           <div
-            className="menu"
-            style={{ left: menu.x, top: menu.y }}
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            {menu.items.map((item, index) =>
-              item.separator ? (
-                <div className="menu-sep" key={`sep-${index}`} />
-              ) : (
-                <button
-                  key={`${item.label}-${index}`}
-                  className={`menu-item${item.danger ? " danger" : ""}`}
-                  disabled={item.disabled}
-                  onClick={() => {
-                    setMenu(null);
-                    item.action?.();
-                  }}
-                >
-                  <span className="menu-check">{item.checked ? "✓" : ""}</span>
-                  {item.label}
-                </button>
-              )
-            )}
-          </div>
+            className="resize-edge resize-e no-drag"
+            onPointerDown={(event) => onGripDown(event, "e")}
+          />
+          <div
+            className="resize-edge resize-s no-drag"
+            onPointerDown={(event) => onGripDown(event, "s")}
+          />
         </>
       ) : null}
 
@@ -1179,7 +1764,7 @@ export default function App() {
         >
           <div className="dialog">
             <div className="dialog-title">
-              {dialog.kind === "prompt" ? dialog.title : "请确认"}
+              {dialog.kind === "confirm" ? "请确认" : dialog.title}
             </div>
             {dialog.kind === "prompt" ? (
               <input
@@ -1193,6 +1778,27 @@ export default function App() {
                   if (event.key === "Escape") setDialog(null);
                 }}
               />
+            ) : dialog.kind === "date" ? (
+              <>
+                <input
+                  className="dialog-input"
+                  type="date"
+                  autoFocus
+                  value={dialogValue}
+                  onChange={(event) => setDialogValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    event.stopPropagation();
+                    if (event.key === "Enter") submitDialog();
+                    if (event.key === "Escape") setDialog(null);
+                  }}
+                />
+                <div className="dialog-quick">
+                  <button className="ghost" onClick={() => setDialogValue(dayOf(new Date()))}>今天</button>
+                  <button className="ghost" onClick={() => setDialogValue(offsetDay(1))}>明天</button>
+                  <button className="ghost" onClick={() => setDialogValue(nextMonday())}>下周一</button>
+                  <button className="ghost" onClick={() => setDialogValue("")}>清除</button>
+                </div>
+              </>
             ) : (
               <div className="dialog-msg">{dialog.message}</div>
             )}
@@ -1203,7 +1809,7 @@ export default function App() {
                 autoFocus={dialog.kind === "confirm"}
                 onClick={submitDialog}
               >
-                {dialog.kind === "prompt" ? "确定" : "删除"}
+                {dialog.kind === "confirm" ? "删除" : "确定"}
               </button>
             </div>
           </div>

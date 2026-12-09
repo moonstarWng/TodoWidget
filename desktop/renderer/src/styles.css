@@ -61,6 +61,19 @@ button {
   overflow: hidden;
 }
 .frame.folded { border-radius: 12px; }
+/* 启动阶段：先不要用固定深色，按系统亮/暗给一张干净的卡片，避免黑块 */
+.frame.boot {
+  background: #f7f8fa;
+  color: #23252b;
+  border-color: #e2e4e8;
+}
+@media (prefers-color-scheme: dark) {
+  .frame.boot {
+    background: #17181d;
+    color: #e8e9ee;
+    border-color: #2b2e38;
+  }
+}
 /* 收起时标题固定为「待办清单」，不省略，也不能点开清单切换 */
 .frame.folded .title-btn,
 .frame.folded .title { max-width: none; }
@@ -103,7 +116,7 @@ button {
   background: color-mix(in srgb, var(--bg) 42%, transparent);
   backdrop-filter: blur(28px) saturate(1.12);
 }
-.titlebar, .progress, .tabs, .rows, .footer { position: relative; z-index: 1; }
+.titlebar, .searchbar, .progress, .tabs, .rows, .footer { position: relative; z-index: 1; }
 .frame.skin-on .titlebar,
 .frame.skin-on .footer,
 .frame.skin-on .tabs,
@@ -239,6 +252,98 @@ button {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bg) 50%, var(--fg));
 }
 
+/* ---------------- 搜索栏（Ctrl+F） ---------------- */
+.searchbar {
+  flex: none;
+  height: 35px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 8px;
+  background: var(--bg-alt);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  transition: height .14s ease, opacity .14s ease;
+}
+/* 收起时不占高度，列表自动补满；visibility 收掉后 Tab 也不会跑进去 */
+.searchbar.collapsed {
+  height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  border-bottom-color: transparent;
+  visibility: hidden;
+  pointer-events: none;
+}
+.search-field {
+  flex: 1;
+  min-width: 0;
+  height: 25px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: var(--head);
+  border: 1px solid var(--border);
+  transition: border-color .12s ease, box-shadow .12s ease;
+}
+.search-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.search-ico { flex: none; color: var(--fg-faint); }
+.search-field:focus-within .search-ico { color: var(--accent); }
+.search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--fg);
+  user-select: text;
+}
+.search-input::placeholder { color: var(--fg-faint); }
+.hits {
+  flex: none;
+  min-width: 30px;
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+.hits.all { color: var(--fg-faint); }
+.hits.none { color: #ff8a95; }
+.searchbar .nav {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.searchbar .nav:hover:not(:disabled) {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bg-alt) 78%, var(--fg));
+}
+.searchbar .nav:disabled { opacity: .32; cursor: default; }
+.searchbar .nav-close { width: 22px; height: 22px; font-size: 13px; }
+/* 皮肤 / 玻璃下让搜索栏透出底图，输入框再压一点底色 */
+.frame.skin-on .searchbar {
+  background: color-mix(in srgb, var(--bg) 42%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--fg) 16%, transparent);
+}
+.frame.skin-on .search-field {
+  background: color-mix(in srgb, var(--bg) 58%, transparent);
+  border-color: color-mix(in srgb, var(--fg) 20%, transparent);
+}
+
 /* ---------------- 列表 ---------------- */
 .rows {
   flex: 1;
@@ -281,6 +386,51 @@ button {
 .row.drop-inside {
   background: color-mix(in srgb, var(--bg) 74%, var(--accent));
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* 搜索结果行：拍平显示，第二行是父级路径 / 便签摘要 */
+.row.hit {
+  min-height: 38px;
+  align-items: flex-start;
+  padding: 4px 6px 4px 4px;
+}
+.row.hit .mark {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.row.hit.current {
+  background: color-mix(in srgb, var(--bg) 84%, var(--accent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 72%, transparent);
+}
+.row.hit.selected { background: var(--sel); color: #fff; }
+.row.hit.selected .mark { background: color-mix(in srgb, #fff 28%, transparent); }
+.hit-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.row.hit .text { flex: none; }
+.crumb {
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--fg-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.crumb .note-ico { color: var(--accent); opacity: .85; }
+.fold-tag {
+  flex: none;
+  margin-top: 2px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--fg-faint);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--fg-dim));
 }
 
 /* 时间排序下的日期隔板 / 已完成分组 */
@@ -357,7 +507,8 @@ button {
   z-index: 60;
   display: grid;
   place-items: center;
-  background: rgba(0, 0, 0, .38);
+  /* 不要整窗压暗: 只留确认框本身的一点投影 */
+  background: transparent;
 }
 .dialog {
   width: min(268px, calc(100% - 36px));
@@ -365,7 +516,7 @@ button {
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, .5);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .35);
 }
 .dialog-title {
   font-size: 13px;
@@ -386,6 +537,17 @@ button {
   user-select: text;
 }
 .dialog-input:focus { border-color: var(--accent); }
+.dialog-quick {
+  display: flex;
+  gap: 5px;
+  margin-top: 7px;
+}
+.dialog-quick .ghost {
+  flex: 1;
+  height: 22px;
+  padding: 0;
+  font-size: 11px;
+}
 .dialog-msg {
   font-size: 12px;
   line-height: 1.6;
@@ -514,6 +676,46 @@ button {
   color: var(--fg-faint);
 }
 .pin { font-size: 11px; }
+
+/* 预期到期标记（只标超期 / 今天到期，远期不打扰） */
+.due {
+  flex: none;
+  height: 16px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  letter-spacing: .01em;
+}
+.due.late {
+  color: color-mix(in srgb, #ff4d6a 58%, var(--fg));
+  background: rgba(214, 70, 96, .17);
+  box-shadow: inset 0 0 0 1px rgba(214, 70, 96, .3);
+}
+.due.today {
+  color: color-mix(in srgb, #e09a3c 62%, var(--fg));
+  background: rgba(224, 164, 88, .16);
+  box-shadow: inset 0 0 0 1px rgba(224, 164, 88, .3);
+}
+/* 父级分组行尾：子孙里超期的数量 */
+.due-count {
+  flex: none;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 600;
+  color: #fff;
+  background: #c9485e;
+}
+.stat .overdue { color: color-mix(in srgb, #ff4d6a 58%, var(--fg)); }
 /* 便签标记紧跟在文字后面（不是行尾），基线也不至于掉下去 */
 .text-wrap {
   flex: 1;
@@ -538,7 +740,35 @@ button {
   background: rgba(200, 50, 80, .22);
 }
 .empty { padding-top: 56px; text-align: center; font-size: 12px; color: var(--fg-faint); }
-.loading { flex: 1; display: grid; place-items: center; font-size: 12px; color: var(--fg-dim); }
+.empty b {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg-dim);
+}
+.empty i { font-style: normal; font-size: 11px; }
+.loading {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.spinner {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(128, 128, 128, .3);
+  border-top-color: var(--accent);
+  animation: spin .8s linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
 
 /* ---------------- 底栏 ---------------- */
 .footer {
@@ -583,4 +813,27 @@ button {
   background:
     linear-gradient(135deg, transparent 45%, var(--head-faint) 45%, var(--head-faint) 52%, transparent 52%),
     linear-gradient(135deg, transparent 66%, var(--head-faint) 66%, var(--head-faint) 73%, transparent 73%);
+  z-index: 30;
+  position: relative;
 }
+/* 右边、下边各一条把窗口拉大拉小的透明把手(不锁定时才出现) */
+.resize-edge {
+  position: absolute;
+  z-index: 20;
+  -webkit-app-region: no-drag;
+}
+.resize-e {
+  top: 0;
+  right: 0;
+  bottom: 18px;
+  width: 5px;
+  cursor: ew-resize;
+}
+.resize-s {
+  left: 0;
+  bottom: 0;
+  right: 18px;
+  height: 5px;
+  cursor: ns-resize;
+}
+

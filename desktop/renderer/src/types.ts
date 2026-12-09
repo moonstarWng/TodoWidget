@@ -6,6 +6,7 @@ export type Item = {
   pinned: boolean;
   created: string;
   completed: string;
+  due: string;
   note: boolean;
   note_pinned: boolean;
   children: Item[];
@@ -17,6 +18,16 @@ export type ListInfo = {
   name: string;
   color: string;
   items: Item[];
+};
+
+/** 搜索结果：后端在当前清单里按标题和便签内容匹配出来的任务 */
+export type SearchHit = {
+  id: string;
+  text: string;
+  done: boolean;
+  due: string;
+  path: string[];
+  note_excerpt: string;
 };
 
 export type Palette = Record<string, unknown>;
@@ -44,6 +55,15 @@ export type UpdateStatus = {
   percent?: number;
 };
 
+/** 系统右键菜单的菜单项（由主进程弹出） */
+export type NativeMenuItem = {
+  id?: string;
+  label?: string;
+  enabled?: boolean;
+  type?: "normal" | "separator" | "checkbox";
+  checked?: boolean;
+};
+
 export type State = {
   lists: ListInfo[];
   current: string;
@@ -59,6 +79,9 @@ export type State = {
     bg: string;
     accent: string;
     bars?: string;
+    start?: string;
+    end?: string;
+    angle?: string;
   }>;
   list_colors: string[];
   hidden_count: number;
@@ -96,6 +119,7 @@ declare global {
       notifyReady: (name: string) => void;
       onThemePayload: (callback: (payload: { theme: Record<string, any> | null }) => void) => void;
       openManager: () => Promise<void>;
+      openGantt: () => Promise<void>;
       openNote: (itemId: string) => Promise<void>;
       pickNoteImage: () => Promise<string>;
       viewImage: (relPath: string) => Promise<void>;
@@ -113,6 +137,8 @@ declare global {
       downloadUpdate: () => Promise<UpdateStatus>;
       installUpdate: () => Promise<void>;
       onUpdateStatus: (callback: (status: UpdateStatus) => void) => void;
+      popupMenu: (items: NativeMenuItem[], position?: { x: number; y: number }) => Promise<void>;
+      onMenuAction: (callback: (id: string) => void) => void;
       getPlatform: () => string;
     };
   }

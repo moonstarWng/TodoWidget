@@ -23,7 +23,7 @@ let downloadedUpdate = "";
 
 function broadcastUpdate(status) {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send("update-status", status);
+    if (!win.isDestroyed()) sendToWindow(win, "update-status", status);
   }
 }
 
@@ -63,8 +63,11 @@ async function checkUpdate() {
     }
     const assets = Array.isArray(release.assets) ? release.assets : [];
     const exact = `待办清单-${version}.exe`;
+    const setupExact = `TodoWidget2-Setup-${version}.exe`;
     const asset = assets.find((item) => item.name === exact)
-      || assets.find((item) => /^待办清单-.*\.exe$/i.test(item.name || ""));
+      || assets.find((item) => item.name === setupExact)
+      || assets.find((item) => /^待办清单-.*\.exe$/i.test(item.name || ""))
+      || assets.find((item) => /^TodoWidget2-Setup-.*\.exe$/i.test(item.name || ""));
     if (!asset) throw new Error("发布里没有找到程序文件");
     updateAsset = asset;
     updateVersion = version;
@@ -185,10 +188,15 @@ const MIN_CONTENT_W = 270;
 const MIN_CONTENT_H = 220;
 const DEFAULT_W = 275;
 const DEFAULT_H = 473;
+// 程序图标(窗口/任务栏/托盘都用它); exe 自身的图标由 electron-builder 的 win.icon 决定
+let APP_ICON = path.join(__dirname, "assets", "icon-256.png");
+let preloadFile = path.join(__dirname, "preload.js");
+let appRoot = __dirname;
 
 let mainWindow = null;
 let settingsWindow = null;
 let managerWindow = null;
+let ganttWindow = null;
 let tray = null;
 let rpc = null;
 let dataDir = "";
@@ -209,21 +217,116 @@ const INFO_BAR_H = 26;
 let quitting = false;
 let folded = false;
 let saveTimer = null;
+let logTrimmed = false;
+
+// 从没有控制台的 GUI 进程、或者启动它的管道已经关闭时，往 stdout / stderr
+// 写日志会抛 EPIPE。这里先兜住，否则 uncaughtException 里再写日志会无限递归。
+if (process.stdout && process.stdout.on) process.stdout.on("error", () => {});
+if (process.stderr && process.stderr.on) process.stderr.on("error", () => {});
 
 function log(...args) {
   const line = `[${new Date().toISOString()}] ${args.map(String).join(" ")}`;
-  console.log(line);
+  try {
+    if (process.stdout && process.stdout.writable) console.log(line);
+  } catch (err) {
+    // 控制台已经没了，日志只写文件
+  }
   try {
     const dir = app.getPath("userData");
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, "desktop.log"), line + "\n");
+    const file = path.join(dir, "desktop.log");
+    // 日志超过 5MB 就清掉重来，避免异常风暴把磁盘写满
+    if (!logTrimmed) {
+      logTrimmed = true;
+      try {
+        if (fs.statSync(file).size > 5 * 1024 * 1024) fs.rmSync(file, { force: true });
+      } catch (err) {
+        // 文件还不存在就算了
+      }
+    }
+    fs.appendFileSync(file, line + "\n");
   } catch (err) {
-    console.error("log failed", err);
+    // 文件也写不了就算了，绝不能再往外抛
   }
 }
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// 主进程里漏网的异常不要让 Electron 弹大报错框(关窗/开机时序里很容易踩到),
+// 记进日志就行; 真出问题从 desktop.log 里查
+process.on("uncaughtException", (err) => {
+  log("uncaught exception:", (err && (err.stack || err.message)) || String(err));
+});
+process.on("unhandledRejection", (reason) => {
+  const text = (reason && (reason.stack || reason.message)) || String(reason);
+  log("unhandled rejection:", text);
+});
+
+/**
+ * 给窗口发消息: 窗口或渲染进程已经销毁时安静跳过
+ * @param {BrowserWindow|null} win 目标窗口
+ * @param {string} channel 通道名
+ * @param {...unknown} args 参数
+ */
+function sendToWindow(win, channel, ...args) {
+  if (!win || win.isDestroyed()) return;
+  const contents = win.webContents;
+  if (!contents || contents.isDestroyed()) return;
+  try {
+    contents.send(channel, ...args);
+  } catch (err) {
+    log("send to window failed:", channel, err.message);
+  }
+}
+
+/**
+ * 便携版每次运行都解压到同一个临时目录, 再启动会被删掉;
+ * 这里把前端/预加载脚本/图标复制到 userData 下固定位置,
+ * 之后新开窗口都从缓存加载, 临时目录被清也不影响正在运行的程序。
+ */
+function prepareAppCache() {
+  const cacheRoot = path.join(app.getPath("userData"), "app-cache");
+  try {
+    const stamp = [
+      Math.floor(fs.statSync(path.join(__dirname, "dist-renderer", "index.html")).mtimeMs),
+      Math.floor(fs.statSync(path.join(__dirname, "preload.js")).mtimeMs),
+    ].join("-");
+    const markFile = path.join(cacheRoot, ".stamp");
+    let current = "";
+    try {
+      current = fs.readFileSync(markFile, "utf8").trim();
+    } catch (err) {
+      // 第一次运行还没有缓存
+    }
+    if (current !== stamp) {
+      fs.rmSync(cacheRoot, { recursive: true, force: true });
+      fs.mkdirSync(cacheRoot, { recursive: true });
+      fs.cpSync(path.join(__dirname, "dist-renderer"),
+                path.join(cacheRoot, "dist-renderer"), { recursive: true });
+      fs.cpSync(path.join(__dirname, "preload.js"),
+                path.join(cacheRoot, "preload.js"));
+      fs.cpSync(path.join(__dirname, "assets"),
+                path.join(cacheRoot, "assets"), { recursive: true });
+      fs.writeFileSync(markFile, stamp);
+    }
+    appRoot = cacheRoot;
+  } catch (err) {
+    // 缓存失败就仍然用临时目录, 不影响启动
+    log("prepare app cache failed:", err.message);
+    appRoot = __dirname;
+  }
+  preloadFile = path.join(appRoot, "preload.js");
+  APP_ICON = path.join(appRoot, "assets", "icon-256.png");
+}
+
+/**
+ * 前端入口文件; 从缓存目录加载, 免得临时解压目录被删以后打不开新窗口
+ * @returns {string} index.html 路径
+ */
+function rendererIndex() {
+  return path.join(appRoot, "dist-renderer", "index.html");
 }
 
 class RpcClient {
@@ -255,6 +358,8 @@ class RpcClient {
       }
     });
     this.proc.on("error", (err) => log("sidecar spawn error:", err.message));
+    // 后端进程没了以后 stdin 再写会抛 EPIPE, 这里必须接住, 不然主进程直接崩
+    this.proc.stdin.on("error", (err) => log("sidecar stdin error:", err.message));
     this.proc.on("exit", (code, signal) => {
       log("sidecar exited:", code, signal);
       this.proc = null;
@@ -308,7 +413,13 @@ class RpcClient {
         reject(new Error(`backend timeout: ${method}`));
       }, timeout);
       this.pending.set(id, { resolve, reject, timer });
-      this.proc.stdin.write(payload);
+      try {
+        this.proc.stdin.write(payload);
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err);
+      }
     });
   }
 
@@ -431,7 +542,7 @@ function applyFolded(value, width) {
     });
   }
   if (!mainWindow.isDestroyed()) {
-    mainWindow.webContents.send("folded-changed", folded);
+    sendToWindow(mainWindow, "folded-changed", folded);
   }
 }
 
@@ -469,7 +580,7 @@ function quitApp() {
 }
 
 function createTray() {
-  const iconPath = path.join(__dirname, "assets", "icon.png");
+  const iconPath = APP_ICON;
   let image = nativeImage.createFromPath(iconPath);
   if (image.isEmpty()) {
     log("tray icon missing:", iconPath);
@@ -478,16 +589,65 @@ function createTray() {
   image = image.resize({ width: 32, height: 32 });
   tray = new Tray(image);
   tray.setToolTip("TodoWidget2");
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: "显示", click: showWindow },
-    { type: "separator" },
-    { label: "退出", click: quitApp },
-  ]));
+  refreshTrayMenu();
   tray.on("click", showWindow);
 }
 
+/**
+ * 按当前配置重建托盘菜单（勾选状态要跟主界面里的右键菜单保持一致）
+ */
+function refreshTrayMenu() {
+  if (!tray) return;
+  const conf = (mainWindow && mainWindow.__conf) || {};
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "显示", click: showWindow },
+    { label: "设置…", click: () => openSettingsWindow() },
+    { label: "甘特图…", click: () => openGanttWindow() },
+    { type: "separator" },
+    {
+      label: "总在最前",
+      type: "checkbox",
+      checked: Boolean(conf.topmost),
+      click: () => toggleMainConf("topmost"),
+    },
+    {
+      label: "锁定窗口大小",
+      type: "checkbox",
+      checked: Boolean(conf.resize_locked),
+      click: () => toggleMainConf("resize_locked"),
+    },
+    { type: "separator" },
+    { label: "退出", click: quitApp },
+  ]));
+}
+
+/**
+ * 从托盘切换主窗口的开关项（总在最前 / 锁定窗口大小）
+ * @param {string} key conf 里的字段名
+ */
+async function toggleMainConf(key) {
+  const conf = (mainWindow && mainWindow.__conf) || {};
+  const patch = { [key]: !Boolean(conf[key]) };
+  try {
+    const state = await rpc.call("set_conf", [patch]);
+    if (!state || !state.conf) return;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.__conf = state.conf;
+      if (key === "topmost") {
+        const topmost = Boolean(state.conf.topmost);
+        mainWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
+        if (topmost) mainWindow.moveTop();
+      }
+    }
+    broadcastState(null, state);
+    refreshTrayMenu();
+  } catch (err) {
+    log("tray toggle failed:", key, err.message);
+  }
+}
+
 function createWindow(state) {
-  const conf = state.conf || {};
+  const conf = (state && state.conf) || {};
   mainWindow = new BrowserWindow({
     width: SHADOW_MARGIN * 2 + DEFAULT_W,
     height: SHADOW_MARGIN * 2 + DEFAULT_H,
@@ -500,9 +660,10 @@ function createWindow(state) {
     fullscreenable: false,
     skipTaskbar: true,
     show: false,
+    icon: APP_ICON,
     alwaysOnTop: Boolean(conf.topmost),
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: preloadFile,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -533,7 +694,7 @@ function createWindow(state) {
   mainWindow.on("resize", scheduleSaveGeometry);
   mainWindow.on("focus", () => {
     for (const win of noteWindows.values()) {
-      if (!win.isDestroyed()) win.webContents.send("note:main-focus");
+      sendToWindow(win, "note:main-focus");
     }
   });
   mainWindow.on("close", (event) => {
@@ -551,13 +712,14 @@ function createWindow(state) {
     mainWindow.loadURL(devUrl).catch((err) => log("load dev url failed:", err.message));
   } else {
     mainWindow
-      .loadFile(path.join(__dirname, "dist-renderer", "index.html"))
+      .loadFile(rendererIndex())
       .catch((err) => log("load renderer failed:", err.message));
   }
   mainWindow.once("ready-to-show", () => {
+    log("main window shown:", launchAt ? Date.now() - launchAt : 0, "ms");
     mainWindow.show();
     raiseTopmost(mainWindow);
-    if (foldedStart) mainWindow.webContents.send("folded-changed", true);
+    if (foldedStart) sendToWindow(mainWindow, "folded-changed", true);
   });
   mainWindow.webContents.on("did-fail-load", (_e, code, desc) => {
     log("renderer load failed:", code, desc);
@@ -620,9 +782,10 @@ function openSettingsWindow(visible = true) {
     fullscreenable: false,
     skipTaskbar: true,
     show: false,
+    icon: APP_ICON,
     alwaysOnTop: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: preloadFile,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -637,7 +800,7 @@ function openSettingsWindow(visible = true) {
   settingsWindow.webContents.on("did-finish-load", () => {
     log("settings did-finish-load:", Date.now() - startedAt, "ms");
   });
-  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const index = rendererIndex();
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   const settingsHash = process.env.TODO_SETTINGS_EDITOR === "1" && visible
     ? "settings?editor=1" : "settings";
@@ -694,7 +857,7 @@ function openThemeEditorWindow(payload, visible = true) {
     const shownAt = Date.now();
     const sendPayload = () => {
       if (themeEditorWindow && !themeEditorWindow.isDestroyed()) {
-        themeEditorWindow.webContents.send("theme:payload", themeEditorPayload);
+        sendToWindow(themeEditorWindow, "theme:payload", themeEditorPayload);
       }
     };
     if (themeEditorWindow.webContents.isLoading()) {
@@ -731,9 +894,10 @@ function openThemeEditorWindow(payload, visible = true) {
     fullscreenable: false,
     skipTaskbar: true,
     show: false,
+    icon: APP_ICON,
     alwaysOnTop: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: preloadFile,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -741,7 +905,7 @@ function openThemeEditorWindow(payload, visible = true) {
   });
   themeEditorWindow.setMenuBarVisibility(false);
   themeEditorWindow.setMenu(null);
-  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const index = rendererIndex();
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
     themeEditorWindow.loadURL(devUrl + "#theme").catch((err) =>
@@ -771,7 +935,7 @@ function broadcastState(sender, result) {
   cachedState = result;
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed() || win.webContents === sender) continue;
-    win.webContents.send("state-changed", result);
+    sendToWindow(win, "state-changed", result);
   }
 }
 
@@ -841,9 +1005,10 @@ function openManagerWindow(visible = true) {
     fullscreenable: false,
     skipTaskbar: true,
     show: false,
+    icon: APP_ICON,
     alwaysOnTop: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: preloadFile,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -851,7 +1016,7 @@ function openManagerWindow(visible = true) {
   });
   managerWindow.setMenuBarVisibility(false);
   managerWindow.setMenu(null);
-  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const index = rendererIndex();
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
     managerWindow.loadURL(devUrl + "#manage")
@@ -873,6 +1038,81 @@ function openManagerWindow(visible = true) {
   managerWindow.on("closed", () => {
     managerWindow = null;
     schedulePrewarm("manager", 1000);
+  });
+}
+
+/**
+ * 打开甘特图窗口：整段历史任务的周期，按日 / 周 / 月 / 年查看
+ * 这个窗口内容多，不预热，用完关掉就释放
+ */
+function openGanttWindow() {
+  if (ganttWindow && !ganttWindow.isDestroyed()) {
+    const topmost = mainWindow && mainWindow.__conf ? Boolean(mainWindow.__conf.topmost) : true;
+    ganttWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
+    ganttWindow.show();
+    ganttWindow.focus();
+    if (topmost) ganttWindow.moveTop();
+    return;
+  }
+  const width = 1120;
+  const minWidth = 860;
+  const minHeight = 480;
+  // 默认就用窗口允许的最低高度，需要时再拉高
+  const height = minHeight;
+  const { x, y } = centeredOn(workAreaFor(mainWindow), width, height);
+  const topmost = mainWindow && mainWindow.__conf ? Boolean(mainWindow.__conf.topmost) : true;
+  // 加载阶段页面的底色：先跟着当前配色，避免露出一圈深色底
+  const cachedBg = cachedState && cachedState.palette ? cachedState.palette.bg : "";
+  const themeBg = typeof cachedBg === "string" && cachedBg ? cachedBg : "";
+  const ganttHash = themeBg ? `gantt?bg=${encodeURIComponent(themeBg)}` : "gantt";
+  ganttWindow = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    minWidth,
+    minHeight,
+    parent: mainWindow || undefined,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    // Windows 下透明窗口别再开系统缩放，否则会退化成黑色底板；右下角有自绘 grip
+    resizable: false,
+    maximizable: false,
+    minimizable: true,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: false,
+    alwaysOnTop: topmost,
+    icon: APP_ICON,
+    webPreferences: {
+      preload: preloadFile,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  ganttWindow.setMenuBarVisibility(false);
+  ganttWindow.setMenu(null);
+  const index = rendererIndex();
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    ganttWindow.loadURL(devUrl + "#" + ganttHash)
+      .catch((err) => log("load gantt failed:", err.message));
+  } else {
+    ganttWindow.loadFile(index, { hash: ganttHash })
+      .catch((err) => log("load gantt failed:", err.message));
+  }
+  ganttWindow.once("ready-to-show", () => {
+    if (!ganttWindow) return;
+    const front = mainWindow && mainWindow.__conf ? Boolean(mainWindow.__conf.topmost) : true;
+    ganttWindow.setAlwaysOnTop(front, front ? "screen-saver" : "normal");
+    ganttWindow.show();
+    if (front) ganttWindow.moveTop();
+  });
+  ganttWindow.on("closed", () => {
+    ganttWindow = null;
   });
 }
 
@@ -928,10 +1168,32 @@ function scheduleNoteGeometry(itemId, win) {
 }
 
 /**
+ * 便签窗口的层级规则: 钉住时一直置顶；没钉住时只在它是当前窗口时置顶，
+ * 不然会被默认置顶的主窗口压住，根本看不见。
+ * @param {BrowserWindow} win 便签窗口
+ * @param {boolean} pinned 是否钉住
+ */
+function bindNoteTopmost(win, pinned) {
+  win.__notePinned = Boolean(pinned);
+  if (win.__noteTopmostBound) return;
+  win.__noteTopmostBound = true;
+  win.on("focus", () => {
+    if (win.isDestroyed()) return;
+    win.setAlwaysOnTop(true, "screen-saver");
+  });
+  win.on("blur", () => {
+    if (win.isDestroyed()) return;
+    const keep = Boolean(win.__notePinned);
+    win.setAlwaysOnTop(keep, keep ? "screen-saver" : "normal");
+  });
+}
+
+/**
  * 便签窗口的公共参数（正式开窗和预热窗都用这一套）
  * @param {object} bounds 位置和大小
+ * @param {boolean} pinned 是否钉在最前；只有点了图钉才一直置顶
  */
-function noteWindowOptions(bounds) {
+function noteWindowOptions(bounds, pinned = false) {
   return {
     x: bounds.x,
     y: bounds.y,
@@ -946,9 +1208,10 @@ function noteWindowOptions(bounds) {
     fullscreenable: false,
     skipTaskbar: true,
     show: false,
-    alwaysOnTop: true,
+    icon: APP_ICON,
+    alwaysOnTop: Boolean(pinned),
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: preloadFile,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -992,7 +1255,7 @@ function createWarmNoteWindow() {
   win.on("closed", () => {
     if (warmNoteWindow === win) warmNoteWindow = null;
   });
-  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const index = rendererIndex();
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   const loaded = devUrl
     ? win.loadURL(devUrl + "#note/__warm__")
@@ -1024,6 +1287,7 @@ function openNoteWindow(itemId) {
   const item = findCachedItem(itemId);
   // 缓存里已经能看到这条任务被删了，就不开空窗
   if (cachedState && !item) return;
+  const pinned = Boolean(item && item.note_pinned);
   const size = parseNoteSize(item && item.note_size);
   const mainBounds = mainWindow ? mainWindow.getBounds() : null;
   const wanted = parseNotePos(item && item.note_pos) || {
@@ -1050,11 +1314,12 @@ function openNoteWindow(itemId) {
     warmNoteWindow = null;
     warm.setBounds({ x: pos.x, y: pos.y, width, height });
     registerNoteWindow(itemId, warm);
+    bindNoteTopmost(warm, pinned);
     const payload = { id: itemId, preview: process.env.TODO_NOTE_PREVIEW === "1" };
     pendingActivations.set(warm.webContents.id, payload);
     const activate = () => {
       if (warm.isDestroyed()) return;
-      warm.webContents.send("note:activate", payload);
+      sendToWindow(warm, "note:activate", payload);
       const hash = "#note/" + encodeURIComponent(itemId);
       warm.webContents.executeJavaScript(
         `history.replaceState(null, "", ${JSON.stringify(hash)})`
@@ -1064,6 +1329,7 @@ function openNoteWindow(itemId) {
     else activate();
     warm.show();
     warm.focus();
+    // 打开时先摆在最上面(不然会被置顶的主窗口压住), 失焦后再按钉住状态决定
     warm.setAlwaysOnTop(true, "screen-saver");
     warm.moveTop();
     log("note window shown (warm):", itemId, Date.now() - openedAt, "ms");
@@ -1071,11 +1337,12 @@ function openNoteWindow(itemId) {
     return;
   }
 
-  const win = new BrowserWindow(noteWindowOptions({ x: pos.x, y: pos.y, width, height }));
+  const win = new BrowserWindow(noteWindowOptions({ x: pos.x, y: pos.y, width, height }, pinned));
   win.setMenuBarVisibility(false);
   win.setMenu(null);
   registerNoteWindow(itemId, win);
-  const index = path.join(__dirname, "dist-renderer", "index.html");
+  bindNoteTopmost(win, pinned);
+  const index = rendererIndex();
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   const suffix = process.env.TODO_NOTE_PREVIEW === "1" ? "?preview=1" : "";
   if (devUrl) {
@@ -1087,6 +1354,7 @@ function openNoteWindow(itemId) {
   }
   win.once("ready-to-show", () => {
     if (!win.isDestroyed()) {
+      // 先置顶显示, 失焦时再按钉住状态把没钉住的放下去
       win.setAlwaysOnTop(true, "screen-saver");
       win.show();
       win.moveTop();
@@ -1163,9 +1431,10 @@ function openImageViewer(relPath) {
     fullscreenable: false,
     skipTaskbar: true,
     show: false,
+    icon: APP_ICON,
     alwaysOnTop: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: preloadFile,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -1184,7 +1453,7 @@ function openImageViewer(relPath) {
     }, 300);
   });
 
-  const index = path.join(__dirname, "dist-renderer", "index.html");
+  const index = rendererIndex();
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   const hash = "view/" + encodeURIComponent(clean);
   if (devUrl) {
@@ -1203,39 +1472,48 @@ function openImageViewer(relPath) {
   });
 }
 
-async function start() {
-  const portable = process.env.PORTABLE_EXECUTABLE_FILE || "";
-  log("portable exe:", portable || "(none)");
-  if (portable) {
-    try {
-      const old = portable + ".old";
-      if (fs.existsSync(old)) fs.rmSync(old, { force: true });
-    } catch (err) {
-      log("cleanup old update failed:", err.message);
-    }
-  }
-  rpc = new RpcClient(backendSpec());
-  rpc.start();
-  let state = null;
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    try {
-      state = await rpc.call("bootstrap", [], 60000);
-      break;
-    } catch (err) {
-      if (attempt === 39) log("bootstrap failed:", err.message);
-      await sleep(300);
-    }
-  }
-  if (!state) {
-    app.quit();
-    return;
-  }
-  cachedState = state;
+/**
+ * 猜数据目录(跟 Python 那边同一套规则), 供启动早期读配置/注册图片协议
+ * @returns {string} 数据目录
+ */
+function resolveDataDirEarly() {
+  const override = String(process.env.TODO_DATA_DIR || "").trim();
+  if (override) return override;
+  const base = path.join(app.getPath("appData"), "TodoWidget");
   try {
-    dataDir = await rpc.call("data_dir", []);
+    const picked = fs.readFileSync(path.join(base, "location.txt"), "utf8").trim();
+    if (picked && fs.existsSync(picked)) return picked;
   } catch (err) {
-    log("data dir failed:", err.message);
+    // 没有指针文件就用默认目录
   }
+  return base;
+}
+
+/**
+ * 从磁盘抢先读一份配置, 窗口先按上次的位置/大小/收起状态摆出来
+ * @returns {object} 配置对象
+ */
+function readConfEarly() {
+  const explicit = String(process.env.TODO_CONF || "").trim();
+  const files = explicit
+    ? [explicit, explicit + ".bak"]
+    : [path.join(resolveDataDirEarly(), "todo_config.json"),
+       path.join(resolveDataDirEarly(), "todo_config.json.bak")];
+  for (const file of files) {
+    try {
+      const data = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (data && typeof data === "object") return data;
+    } catch (err) {
+      // 配置坏了就看备份
+    }
+  }
+  return {};
+}
+
+/**
+ * 注册 todo-asset 图片协议; 数据目录以后端为准, 这里先用猜到的目录
+ */
+function registerAssetProtocol() {
   protocol.handle("todo-asset", async (request) => {
     try {
       const url = new URL(request.url);
@@ -1260,9 +1538,73 @@ async function start() {
       return new Response("not found", { status: 404 });
     }
   });
-  log("backend ready, lists:", state.lists.length, "version:", state.version);
-  createWindow(state);
+}
+
+/**
+ * 后端就绪后补上真实配置: 置顶状态按配置来, 再把整份状态推给界面
+ * @param {object} state 后端状态
+ */
+function applyMainWindowState(state) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const conf = state.conf || {};
+  mainWindow.__conf = conf;
+  refreshTrayMenu();
+  const topmost = Boolean(conf.topmost);
+  mainWindow.setAlwaysOnTop(topmost, topmost ? "screen-saver" : "normal");
+  if (topmost) mainWindow.moveTop();
+  sendToWindow(mainWindow, "state-changed", state);
+}
+
+let launchAt = 0;
+
+async function start() {
+  launchAt = Date.now();
+  const portable = process.env.PORTABLE_EXECUTABLE_FILE || "";
+  log("portable exe:", portable || "(none)");
+  if (portable) {
+    try {
+      const old = portable + ".old";
+      if (fs.existsSync(old)) fs.rmSync(old, { force: true });
+    } catch (err) {
+      log("cleanup old update failed:", err.message);
+    }
+  }
+
+  // 先把前端复制到固定目录, 之后临时解压目录被清也能继续开新窗口
+  prepareAppCache();
+
+  // 先把窗口摆出来(用本地配置), 双击后马上能看到东西;
+  // 后端在后台慢慢起, 起来以后再把状态推给界面
+  dataDir = resolveDataDirEarly();
+  registerAssetProtocol();
+  createWindow({ conf: readConfEarly() });
   createTray();
+
+  rpc = new RpcClient(backendSpec());
+  rpc.start();
+  let state = null;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      state = await rpc.call("bootstrap", [], 60000);
+      break;
+    } catch (err) {
+      if (attempt === 39) log("bootstrap failed:", err.message);
+      await sleep(300);
+    }
+  }
+  if (!state) {
+    app.quit();
+    return;
+  }
+  cachedState = state;
+  try {
+    dataDir = await rpc.call("data_dir", []);
+  } catch (err) {
+    log("data dir failed:", err.message);
+  }
+  log("backend ready, lists:", state.lists.length, "version:", state.version,
+      "in", Date.now() - launchAt, "ms");
+  applyMainWindowState(state);
   scheduleWarmNote(1200);
   // 设置/清单管理/配色编辑器也提前建好隐藏窗口，打开时直接显示
   schedulePrewarm("settings", 2200);
@@ -1276,6 +1618,9 @@ async function start() {
   }
   if (process.env.TODO_OPEN_NOTE) {
     setTimeout(() => openNoteWindow(process.env.TODO_OPEN_NOTE), 800);
+  }
+  if (process.env.TODO_OPEN_GANTT === "1") {
+    setTimeout(openGanttWindow, 1200);
   }
   if (process.env.TODO_TEST_UPDATE === "1") {
     setTimeout(async () => {
@@ -1295,6 +1640,8 @@ ipcMain.handle("rpc", async (event, method, ...args) => {
       method === "bootstrap" ? 60000 : 30000);
     if (result && Array.isArray(result.lists)) cachedState = result;
     if (mainWindow && result && result.conf) mainWindow.__conf = result.conf;
+    // 主界面里改了置顶/锁定大小，托盘菜单的勾选状态也要跟着变
+    if (method === "set_conf" || method === "reset_conf") refreshTrayMenu();
     if (method === "reset_conf" && result && result.conf && mainWindow) {
       // 配置重置后把窗口也摆回默认：展开、大小回到默认、置顶按默认来
       applyFolded(false);
@@ -1346,11 +1693,16 @@ ipcMain.handle("window:hide", (event) => {
   win.hide();
   if (win === mainWindow && settingsWindow) settingsWindow.hide();
   if (win === mainWindow && managerWindow) managerWindow.hide();
+  if (win === mainWindow && ganttWindow) ganttWindow.hide();
   if (win === mainWindow || win === settingsWindow) closeThemeEditorWindow();
 });
 
 ipcMain.handle("window:open-manager", () => {
   openManagerWindow();
+});
+
+ipcMain.handle("window:open-gantt", () => {
+  openGanttWindow();
 });
 
 ipcMain.handle("window:open-note", (_event, itemId) => {
@@ -1359,7 +1711,7 @@ ipcMain.handle("window:open-note", (_event, itemId) => {
 
 ipcMain.handle("notes:main-click", () => {
   for (const win of noteWindows.values()) {
-    if (!win.isDestroyed()) win.webContents.send("note:main-focus");
+    sendToWindow(win, "note:main-focus");
   }
 });
 
@@ -1442,6 +1794,46 @@ ipcMain.handle("window:close", (event) => {
   if (win) win.close();
 });
 
+/**
+ * 弹出系统右键菜单: 不受窗口大小/边界限制
+ * 不传 position 时出现在鼠标旁边; 传了就固定在 (x, y) 下拉
+ * 菜单项被点击后把 id 回传给渲染进程执行对应动作
+ * @param {object} event ipc 事件
+ * @param {Array} items 菜单项 [{id, label, enabled, type, checked}]
+ * @param {{x: number, y: number}|null} position 窗口内的弹出位置
+ */
+ipcMain.handle("menu:popup", (event, items, position) => {
+  const win = windowOf(event);
+  if (!win || win.isDestroyed() || !Array.isArray(items)) return;
+  const template = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    if (item.type === "separator") {
+      template.push({ type: "separator" });
+      continue;
+    }
+    template.push({
+      label: String(item.label || ""),
+      enabled: item.enabled !== false,
+      type: item.type === "checkbox" ? "checkbox" : "normal",
+      checked: Boolean(item.checked),
+      click: () => {
+        if (!win.isDestroyed()) {
+          sendToWindow(win, "menu:action", String(item.id || ""));
+        }
+      },
+    });
+  }
+  if (!template.length) return;
+  const menu = Menu.buildFromTemplate(template);
+  const options = { window: win };
+  if (position && Number.isFinite(Number(position.x)) && Number.isFinite(Number(position.y))) {
+    options.x = Math.round(Number(position.x));
+    options.y = Math.round(Number(position.y));
+  }
+  menu.popup(options);
+});
+
 ipcMain.handle("window:open-settings", () => {
   openSettingsWindow();
 });
@@ -1474,6 +1866,14 @@ ipcMain.handle("window:quit", quitApp);
 ipcMain.handle("window:topmost", (event, value) => {
   const win = windowOf(event);
   if (!win) return;
+  const isNote = [...noteWindows.values()].includes(win);
+  if (isNote) {
+    // 便签: 钉住就一直置顶; 取消钉住立刻放下去, 点图钉就能看出区别
+    win.__notePinned = Boolean(value);
+    win.setAlwaysOnTop(Boolean(value), value ? "screen-saver" : "normal");
+    if (value) win.moveTop();
+    return;
+  }
   win.setAlwaysOnTop(Boolean(value), value ? "screen-saver" : "normal");
   if (value) win.moveTop();
 });
@@ -1532,9 +1932,89 @@ ipcMain.handle("update:check", () => checkUpdate());
 ipcMain.handle("update:download", () => downloadUpdate());
 ipcMain.handle("update:install", () => installUpdate());
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  app.quit();
+/**
+ * 全局单实例锁文件: 不管用哪个 --user-data-dir 启动, 都只能有一个实例
+ * @returns {string} 锁文件路径
+ */
+function instanceLockFile() {
+  return path.join(app.getPath("appData"), "TodoWidget2", "instance.lock");
+}
+
+/**
+ * 进程还在不在(用来清理上次崩溃留下的锁)
+ * @param {number} pid 进程号
+ * @returns {boolean} 是否还活着
+ */
+function processAlive(pid) {
+  if (!pid || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // 没权限看这个进程, 说明它还在
+    return err.code === "EPERM";
+  }
+}
+
+/**
+ * 抢全局单实例锁; 抢不到说明已经有一份在跑
+ * @returns {boolean} 是否抢到
+ */
+function acquireInstanceLock() {
+  const file = instanceLockFile();
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const old = Number(String(fs.readFileSync(file, "utf8")).trim());
+    if (processAlive(old)) return false;
+  } catch (err) {
+    if (err.code !== "ENOENT") log("read instance lock failed:", err.message);
+  }
+  try {
+    fs.writeFileSync(file, String(process.pid), "utf8");
+  } catch (err) {
+    // 锁文件写不了就别挡住启动
+    log("write instance lock failed:", err.message);
+    return true;
+  }
+  app.on("will-quit", () => {
+    try {
+      const pid = Number(String(fs.readFileSync(file, "utf8")).trim());
+      if (pid === process.pid) fs.rmSync(file, { force: true });
+    } catch (err) {
+      // 锁文件已经没了就不用管
+    }
+  });
+  return true;
+}
+
+/**
+ * 第二份被挡下时的提示: 弹个信息框再退出, 免得看着像双击没反应
+ */
+function warnAlreadyRunning() {
+  const show = () => {
+    dialog.showMessageBox({
+      type: "info",
+      title: "待办清单",
+      message: "已经有一个「待办清单」在运行了",
+      detail: "不能同时开两个。可以点右下角托盘里的图标，或者直接切到已经打开的那一份。",
+      buttons: ["知道了"],
+      noLink: true,
+      icon: nativeImage.createFromPath(APP_ICON),
+    }).then(() => app.quit()).catch(() => app.quit());
+  };
+  if (app.isReady()) show();
+  else app.whenReady().then(show).catch(() => app.quit());
+}
+
+const gotElectronLock = process.env.TODO_TEST_NO_SINGLE === "1"
+  ? true
+  : app.requestSingleInstanceLock();
+const gotGlobalLock = process.env.TODO_TEST_NO_SINGLE === "1"
+  ? true
+  : (gotElectronLock ? acquireInstanceLock() : false);
+if (!gotElectronLock || !gotGlobalLock) {
+  log("another instance is running, quit");
+  warnAlreadyRunning();
 } else {
   app.on("second-instance", showWindow);
   app.on("before-quit", () => {

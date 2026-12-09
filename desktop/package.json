@@ -1,6 +1,6 @@
 {
   "name": "todo-desktop",
-  "version": "2026.12.15",
+  "version": "2026.12.16",
   "productName": "TodoWidget2",
   "private": true,
   "description": "待办清单 · Electron 桌面端",
@@ -11,7 +11,7 @@
     "build:renderer": "vite build",
     "build": "npm run typecheck && npm run build:renderer",
     "build:backend": "py -3 -m PyInstaller --noconfirm --onefile --console --name todo-backend --distpath backend-dist --workpath build-backend --specpath build-backend ../todo_backend.py",
-    "dist": "npm run build && npx electron-builder --win portable --x64",
+    "dist": "npm run build && npx electron-builder --win nsis --x64 --config.win.signExecutable=false --config.electronDownload.isVerifyChecksum=false",
     "test:ui": "playwright test",
     "start": "electron ."
   },
@@ -55,7 +55,7 @@
     "win": {
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": [
             "x64"
           ]
@@ -63,8 +63,20 @@
       ],
       "icon": "assets/icon.ico"
     },
-    "portable": {
-      "artifactName": "TodoWidget2-${version}.exe"
+    "nsis": {
+      "artifactName": "TodoWidget2-Setup-${version}.exe",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "待办清单",
+      "uninstallDisplayName": "待办清单",
+      "deleteAppDataOnUninstall": false,
+      "language": "2052",
+      "installerLanguages": [
+        "zh_CN"
+      ]
     },
     "publish": [
       {
