@@ -664,12 +664,28 @@ export default function NoteApp() {
     insertTokenAtCursor(token);
   }
 
-  async function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
-    const items = Array.from(event.clipboardData?.items || []);
-    const hasImage = items.some(
+  /**
+   * 判断这次粘贴是不是图片：剪贴板里的位图、复制的图片文件、或者图片文件的路径文本
+   *
+   * @param data 粘贴事件里的剪贴板数据
+   * @returns 是图片返回 true
+   */
+  function clipboardHasImage(data: DataTransfer | null): boolean {
+    if (!data) return false;
+    const items = Array.from(data.items || []);
+    const hasImageMime = items.some(
       (item) => item.kind === "file" && item.type.startsWith("image/")
     );
-    if (!hasImage) return;
+    if (hasImageMime) return true;
+    // 资源管理器里复制文件时，有的情况只给出 Files
+    if (Array.from(data.types || []).includes("Files")) return true;
+    // 复制图片文件后只剩一段路径文本，交给主进程去截图/拷文件
+    const text = (data.getData("text/plain") || "").trim();
+    return !/[\r\n]/.test(text) && /\.(png|jpe?g|gif|webp|bmp)$/i.test(text);
+  }
+
+  async function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (!clipboardHasImage(event.clipboardData)) return;
     event.preventDefault();
     const token = await window.todoApi?.pasteNoteImage();
     if (token) {

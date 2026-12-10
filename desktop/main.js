@@ -4,6 +4,7 @@ const { spawn } = require("child_process");
 const { pathToFileURL } = require("url");
 const fs = require("fs");
 const path = require("path");
+const { readClipboardImage, removeTempImage } = require("./clipboard-image");
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -1768,37 +1769,19 @@ ipcMain.handle("note:view-image", (_event, relPath) => {
 });
 
 /**
- * 读剪贴板里的图片（截图/复制的图片文件）并存进数据目录，返回便签相对路径。
+ * 读剪贴板里的图片并存进数据目录，返回便签相对路径。
  * 剪贴板里没有图片时返回空串，前端照常走默认粘贴。
  */
 ipcMain.handle("note:paste-image", async () => {
   try {
-    const image = clipboard.readImage();
-    let source = "";
-    let temp = "";
-    if (image && !image.isEmpty()) {
-      const size = image.getSize();
-      if (size.width < 2 || size.height < 2) return "";
-      temp = path.join(app.getPath("temp"), `todo-paste-${Date.now()}.png`);
-      await fs.promises.writeFile(temp, image.toPNG());
-      source = temp;
-    } else {
-      const raw = clipboard.read("FileNameW");
-      const text = String(raw || "").replace(/\u0000+/g, "").trim();
-      if (!text) return "";
-      const ext = path.extname(text).toLowerCase();
-      if (!/\.(png|jpg|jpeg|gif|webp|bmp)$/.test(ext)) return "";
-      source = text;
+    const found = await readClipboardImage(log);
+    if (!found) return "";
+    try {
+      const token = await rpc.call("add_note_image", [found.source]);
+      return token || "";
+    } finally {
+      removeTempImage(found.temp, log);
     }
-    const token = await rpc.call("add_note_image", [source]);
-    if (temp) {
-      try {
-        fs.rmSync(temp, { force: true });
-      } catch (err) {
-        log("remove paste temp failed:", err.message);
-      }
-    }
-    return token || "";
   } catch (err) {
     log("paste image failed:", err.message);
     return "";
