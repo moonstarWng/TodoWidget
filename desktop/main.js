@@ -1364,7 +1364,7 @@ function openNoteWindow(itemId) {
     warm.setBounds({ x: pos.x, y: pos.y, width, height });
     registerNoteWindow(itemId, warm);
     bindNoteTopmost(warm, pinned);
-    const payload = { id: itemId, preview: process.env.TODO_NOTE_PREVIEW === "1" };
+    const payload = { id: itemId };
     pendingActivations.set(warm.webContents.id, payload);
     const activate = () => {
       if (warm.isDestroyed()) return;
@@ -1393,12 +1393,11 @@ function openNoteWindow(itemId) {
   bindNoteTopmost(win, pinned);
   const index = rendererIndex();
   const devUrl = process.env.VITE_DEV_SERVER_URL;
-  const suffix = process.env.TODO_NOTE_PREVIEW === "1" ? "?preview=1" : "";
   if (devUrl) {
-    win.loadURL(devUrl + "#note/" + encodeURIComponent(itemId) + suffix)
+    win.loadURL(devUrl + "#note/" + encodeURIComponent(itemId))
       .catch((err) => log("load note failed:", err.message));
   } else {
-    win.loadFile(index, { hash: "note/" + encodeURIComponent(itemId) + suffix })
+    win.loadFile(index, { hash: "note/" + encodeURIComponent(itemId) })
       .catch((err) => log("load note failed:", err.message));
   }
   win.once("ready-to-show", () => {

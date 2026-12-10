@@ -20,7 +20,6 @@ type Note = {
 
 const NOTE_HASH = window.location.hash.replace(/^#note\//, "");
 const INITIAL_ID = decodeURIComponent(NOTE_HASH.split("?")[0]);
-const START_PREVIEW = NOTE_HASH.includes("preview=1");
 
 function assetUrl(token: string) {
   const clean = String(token || "").replace(/^\/+/, "");
@@ -430,7 +429,6 @@ export default function NoteApp() {
   const textRef = useRef("");
   const pinnedRef = useRef(false);
   const noteIdRef = useRef(INITIAL_ID);
-  const previewRef = useRef(START_PREVIEW);
   const saveTimer = useRef(0);
   const loadedRef = useRef(false);
 
@@ -443,12 +441,11 @@ export default function NoteApp() {
   }, [pinned]);
 
   // 预热窗被复用时会发 note:activate，切到新的任务 id（不重载页面）
-  function applyActivation(payload: { id: string; preview?: boolean } | null) {
+  function applyActivation(payload: { id: string } | null) {
     if (!payload || !payload.id || payload.id === noteIdRef.current) return;
     window.clearTimeout(saveTimer.current);
     const prev = noteIdRef.current;
     const switchTo = () => {
-      previewRef.current = Boolean(payload.preview);
       noteIdRef.current = payload.id;
       setNoteId(payload.id);
     };
@@ -565,7 +562,8 @@ export default function NoteApp() {
         setText(result.text || "");
         setTitle(result.title || "");
         setPinned(Boolean(result.pinned));
-        setEditing(!previewRef.current);
+        // 空便签直接进编辑；有内容就进预览，图片/列表直接看效果
+        setEditing(!(result.text || "").trim());
       })
       .catch((err) => {
         if (alive) setError(`加载便签失败：${(err as Error).message}`);
@@ -642,20 +640,24 @@ export default function NoteApp() {
     }
   }
 
+  /**
+   * 把图片引用插到便签里：编辑态插在光标处，预览态直接追加（留在预览，图片立刻显示）
+   * @param token 图片相对路径（note_images/xxx.png）
+   */
   function insertTokenAtCursor(token: string) {
     const area = areaRef.current;
-    let nextText;
     if (editing && area) {
       const start = area.selectionStart;
       const end = area.selectionEnd;
-      nextText = `${text.slice(0, start)}\n![](${token})\n${text.slice(end)}`;
-    } else {
-      nextText = `${text}${text && !text.endsWith("\n") ? "\n" : ""}![](${token})\n`;
-      setEditing(true);
+      const nextText = `${text.slice(0, start)}\n![](${token})\n${text.slice(end)}`;
+      setText(nextText);
+      scheduleSave(nextText);
+      window.setTimeout(() => areaRef.current?.focus(), 30);
+      return;
     }
+    const nextText = `${text}${text && !text.endsWith("\n") ? "\n" : ""}![](${token})\n`;
     setText(nextText);
     scheduleSave(nextText);
-    window.setTimeout(() => areaRef.current?.focus(), 30);
   }
 
   async function pickImage() {
@@ -684,9 +686,10 @@ export default function NoteApp() {
     return !/[\r\n]/.test(text) && /\.(png|jpe?g|gif|webp|bmp)$/i.test(text);
   }
 
-  async function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
-    if (!clipboardHasImage(event.clipboardData)) return;
-    event.preventDefault();
+  /**
+   * 把剪贴板里的图片存进便签：主进程读剪贴板、复制到数据目录，再插引用
+   */
+  async function pasteClipboardImage() {
     const token = await window.todoApi?.pasteNoteImage();
     if (token) {
       insertTokenAtCursor(token);
@@ -694,6 +697,25 @@ export default function NoteApp() {
       setError("剪贴板里的图片没能存下来");
     }
   }
+
+  async function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (!clipboardHasImage(event.clipboardData)) return;
+    event.preventDefault();
+    await pasteClipboardImage();
+  }
+
+  // 预览态也能直接粘截图：窗口上兜一次 paste，只有剪贴板是图片时才接管
+  useEffect(() => {
+    if (editing) return;
+    const onWindowPaste = (event: Event) => {
+      const data = (event as Event & { clipboardData?: DataTransfer | null }).clipboardData;
+      if (!clipboardHasImage(data ?? null)) return;
+      event.preventDefault();
+      void pasteClipboardImage();
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  }, [editing, noteId, text]);
 
   /**
    * 回车续列表：`- ` 续 `- `，`1. ` 续 `2. `；空条目再回车直接退出列表
