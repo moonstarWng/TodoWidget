@@ -1,0 +1,10 @@
+node_modules/
+dist-renderer/
+out/
+release/
+backend-dist/
+build-backend/
+*.log
+test-results/
+playwright-report/
+.shots/

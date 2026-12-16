@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>待办清单</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body data-theme="midnight">
+  <div class="aurora" aria-hidden="true">
+    <span class="orb o1"></span>
+    <span class="orb o2"></span>
+    <span class="orb o3"></span>
+    <span class="orb o4"></span>
+    <span class="grain"></span>
+  </div>
+
+  <div class="app">
+    <header class="titlebar pywebview-drag-region">
+      <button class="list-btn" id="listBtn" title="切换清单">
+        <span class="list-dot" id="listDot"></span>
+        <span class="list-name" id="listName">待办</span>
+        <svg class="chev-down" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+      </button>
+      <span class="stat" id="stat"></span>
+      <div class="win-btns">
+        <button class="win-btn" id="minBtn" title="最小化">–</button>
+        <button class="win-btn close" id="hideBtn" title="藏到托盘">×</button>
+      </div>
+    </header>
+
+    <nav class="tabs" id="tabs">
+      <button class="tab" data-tab="pending">未完成 <b id="pendingCount">0</b></button>
+      <button class="tab" data-tab="done">已完成 <b id="doneCount">0</b></button>
+    </nav>
+
+    <main class="list" id="list"></main>
+
+    <footer class="footer">
+      <button class="act" id="addBtn"><span class="plus">＋</span>新建</button>
+      <button class="act" id="expandBtn">展开</button>
+      <button class="act" id="collapseBtn">折叠</button>
+      <span class="grow"></span>
+      <button class="gear" id="settingsBtn" title="设置">⚙</button>
+      <div class="grip" id="grip" title="拖动改变大小"></div>
+    </footer>
+  </div>
+
+  <div class="popover" id="listMenu" hidden></div>
+  <div class="menu" id="ctxMenu" hidden></div>
+
+  <div class="sheet-mask" id="sheetMask" hidden>
+    <section class="sheet" id="sheet">
+      <header class="sheet-head">
+        <span>设置</span>
+        <button class="win-btn" id="sheetClose" title="关闭">×</button>
+      </header>
+      <div class="sheet-body">
+        <h3>配色</h3>
+        <div class="themes" id="themes"></div>
+        <h3>数据</h3>
+        <button class="ghost" id="openData">打开数据目录</button>
+        <h3>关于</h3>
+        <p class="about">待办清单 · H5 前端 <span id="aboutVersion"></span></p>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>

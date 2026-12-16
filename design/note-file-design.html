@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>待办清单 · 便签文件路径 / 打开文件 设计稿 v1</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh; padding: 32px 28px 64px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    font-size: 13px; color: #e6e8ee;
+    background:
+      radial-gradient(1100px 520px at 12% -10%, rgba(195,154,63,.10), transparent 60%),
+      radial-gradient(900px 480px at 92% 4%, rgba(91,156,255,.07), transparent 60%),
+      #0b0c10;
+  }
+  .page-head { max-width: 1120px; margin: 0 auto 26px; }
+  .page-head h1 { font-size: 20px; font-weight: 700; }
+  .page-head h1 span { color: #c39a3f; }
+  .page-head p { margin-top: 8px; color: #8c93a3; font-size: 12.5px; line-height: 1.7; }
+  .page-head kbd {
+    display: inline-block; min-width: 20px; padding: 1px 6px; margin: 0 2px;
+    border-radius: 4px; background: #1c1f27; border: 1px solid #333846; color: #cfd6e6;
+    font: 11px/1.6 Consolas, monospace; text-align: center;
+  }
+  .deck { max-width: 1120px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 30px 34px; align-items: flex-start; }
+  .card { width: 496px; }
+  .card.wide { width: 1064px; }
+  .card-cap { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px 2px; flex-wrap: wrap; }
+  .card-cap b { font-size: 12.5px; font-weight: 600; color: #d7dbe6; }
+  .card-cap em { font-style: normal; font-family: Consolas, monospace; font-size: 11px; color: #6b7283; }
+  .card-cap span { font-size: 11px; color: #6b7283; }
+  .win { position: relative; padding: 24px; }
+
+  /* ============ 便签窗（和线上一致的米黄纸） ============ */
+  .note-frame {
+    position: relative;
+    height: 356px;
+    display: flex; flex-direction: column;
+    border-radius: 12px;
+    border: 1px solid #c9b481;
+    background: #f7ebc9;
+    color: #33302a;
+    box-shadow: 0 6px 16px rgba(0,0,0,.42), 0 1px 5px rgba(0,0,0,.28);
+    overflow: visible;
+  }
+  .note-frame.clip { overflow: hidden; }
+  .note-inner { display: flex; flex-direction: column; height: 100%; border-radius: 12px; overflow: hidden; }
+  .note-head {
+    flex: none; height: 36px; display: flex; align-items: center; gap: 3px;
+    padding: 0 6px 0 12px; background: #ecdcae; border-bottom: 1px solid #c9b481;
+  }
+  .note-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note-btn { height: 24px; padding: 0 7px; border-radius: 6px; font-size: 11px; color: #857a5f; display: inline-flex; align-items: center; white-space: nowrap; }
+  .note-btn.on { background: #c39a3f; color: #fff; }
+  .note-btn.fresh { background: rgba(195,154,63,.18); box-shadow: inset 0 0 0 1px #c39a3f; color: #7a5c1f; font-weight: 600; }
+  .note-btn.close { font-size: 14px; }
+  .note-meta {
+    flex: none; min-height: 30px; display: flex; align-items: center; gap: 9px;
+    padding: 0 10px 0 12px; background: rgba(236, 220, 174, .58);
+    border-bottom: 1px solid rgba(201, 180, 129, .65);
+    font-size: 10.5px; color: #857a5f; white-space: nowrap; overflow: hidden;
+  }
+  .note-state { flex: none; height: 17px; padding: 0 7px; border-radius: 999px; display: inline-flex; align-items: center; font-size: 10px; font-weight: 600; }
+  .note-state.open { background: #f2e2b6; color: #7a5c1f; box-shadow: inset 0 0 0 1px #d9c184; }
+  .note-meta-item b { font-weight: 600; color: #6b6047; }
+  .note-meta-spacer { flex: 1; min-width: 6px; }
+  .note-due-btn {
+    flex: none; height: 20px; padding: 0 7px; border-radius: 5px;
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10.5px; font-weight: 600; color: #8a6d2b;
+    background: #fff6dc; box-shadow: inset 0 0 0 1px #ddc78f;
+  }
+  .note-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  .note-preview { width: 100%; padding: 10px 14px; font-size: 13px; line-height: 1.9; }
+  .note-preview h3 { font-size: 14px; margin: 0 0 6px; }
+  .note-preview p { margin: 0 0 4px; }
+  .note-preview .dim { color: #a2957a; }
+  .note-preview a { color: #1a56a8; text-decoration: underline; }
+  .note-foot {
+    flex: none; height: 26px; display: flex; align-items: center; gap: 8px;
+    padding: 0 8px 0 12px; border-top: 1px solid rgba(201, 180, 129, .7);
+    font-size: 10px; color: #857a5f;
+  }
+  .note-foot .right { margin-left: auto; }
+
+  /* ============ 文件胶囊 ============ */
+  .fchip {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 23px; max-width: 100%;
+    padding: 0 8px 0 3px; border-radius: 6px;
+    background: #fff9e8; box-shadow: inset 0 0 0 1px #ddc78f;
+    vertical-align: -4px; cursor: pointer;
+  }
+  .fchip:hover { background: #fff2cd; box-shadow: inset 0 0 0 1px #c39a3f; }
+  .fchip .ftype {
+    flex: none; width: 27px; height: 17px; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 7.5px; font-weight: 700; letter-spacing: .2px; color: #fff;
+    font-family: Consolas, "Segoe UI", monospace;
+  }
+  .ftype.xls  { background: #2e7d4f; }
+  .ftype.pdf  { background: #b83b2e; }
+  .ftype.doc  { background: #2f5fa8; }
+  .ftype.dwg  { background: #7a4ea8; }
+  .ftype.zip  { background: #8a6d2b; }
+  .ftype.dir  { background: #b3924d; }
+  .fchip .fname { font-size: 12px; font-weight: 600; color: #33302a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
+  .fchip .fpath { font-size: 10px; color: #a2957a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+  .fchip.bad { background: #f6ece7; box-shadow: inset 0 0 0 1px #d9b8ae; }
+  .fchip.bad .fname { color: #9a8b82; text-decoration: line-through; }
+  .fchip.bad .ftype { background: #b59a90; }
+  .chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; }
+  .row-label { flex: none; width: 52px; font-size: 11px; color: #857a5f; }
+  .row-label b { color: #6b6047; font-weight: 600; }
+
+  /* 编辑态：路径就是彩色下划线文字（跟网址一致） */
+  .edit-text { padding: 10px 14px; font-size: 13px; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; color: #33302a; }
+  .edit-text .path { color: #1a56a8; text-decoration: underline; text-decoration-color: rgba(26,86,168,.55); }
+  .edit-text .path:hover { background: rgba(26,86,168,.10); }
+  .edit-text .caret { display: inline-block; width: 1px; height: 15px; vertical-align: -2px; background: #33302a; }
+  .edit-text .muted { color: #a2957a; }
+  .edit-text .missing { color: #9a8b82; text-decoration: line-through; }
+
+  /* 悬停提示：完整路径 */
+  .tip {
+    position: absolute; z-index: 6;
+    padding: 5px 8px; border-radius: 6px;
+    background: #33302a; color: #f7ebc9;
+    font-size: 10.5px; line-height: 1.5; white-space: nowrap;
+    box-shadow: 0 8px 20px rgba(0,0,0,.35);
+  }
+  .tip .k { color: #c9b481; }
+
+  /* 工具栏弹出：选择文件 */
+  .pop {
+    position: absolute; z-index: 7;
+    width: 232px; padding: 8px;
+    border-radius: 9px; border: 1px solid #c9b481; background: #fff9e8;
+    box-shadow: 0 12px 30px rgba(60,40,10,.30), 0 2px 6px rgba(60,40,10,.16);
+  }
+  .pop-item { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: #4a3f27; }
+  .pop-item:hover { background: rgba(195,154,63,.14); }
+  .pop-item .ico { width: 16px; text-align: center; font-size: 12px; color: #8a6d2b; }
+  .pop-item .kbd { margin-left: auto; font: 10px/1 Consolas, monospace; color: #a2957a; }
+  .pop-sep { height: 1px; margin: 5px 4px; background: #ecdcae; }
+  .pop-note { padding: 3px 8px 4px; font-size: 10px; color: #a2957a; line-height: 1.6; }
+
+  /* 右键菜单 */
+  .ctx {
+    position: absolute; z-index: 8; width: 196px; padding: 5px;
+    border-radius: 8px; border: 1px solid #c9b481; background: #fff9e8;
+    box-shadow: 0 14px 34px rgba(60,40,10,.34), 0 2px 7px rgba(60,40,10,.18);
+  }
+  .ctx-item { display: flex; align-items: center; gap: 8px; height: 25px; padding: 0 8px; border-radius: 5px; font-size: 11.5px; color: #4a3f27; }
+  .ctx-item.hot { background: #c39a3f; color: #fff; }
+  .ctx-item.hot .key { color: rgba(255,255,255,.72); }
+  .ctx-item .ico { width: 14px; text-align: center; font-size: 11px; }
+  .ctx-item .key { margin-left: auto; font-size: 9.5px; color: #b3a582; }
+  .ctx-sep { height: 1px; margin: 4px 6px; background: #ecdcae; }
+  .ctx-item.danger { color: #9c3a2e; }
+
+  /* 小标注 */
+  .badge-new {
+    position: absolute; z-index: 9;
+    height: 17px; padding: 0 6px; border-radius: 999px;
+    display: inline-flex; align-items: center;
+    background: #c39a3f; color: #fff; font-size: 9.5px; font-weight: 700;
+    box-shadow: 0 2px 6px rgba(0,0,0,.28);
+  }
+  .dash-ring { outline: 1.5px dashed rgba(195,154,63,.95); outline-offset: 2px; border-radius: 6px; }
+  .hotspot {
+    position: absolute; width: 10px; height: 10px; border-radius: 50%;
+    background: rgba(195,154,63,.95); box-shadow: 0 0 0 4px rgba(195,154,63,.18);
+  }
+
+  /* 流程条（添加方式） */
+  .flow { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; font-size: 12px; }
+  .flow-step { display: flex; align-items: center; gap: 8px; }
+  .flow-step .n {
+    flex: none; width: 18px; height: 18px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 10px; font-weight: 700;
+    background: #f2e2b6; color: #7a5c1f; box-shadow: inset 0 0 0 1px #d9c184;
+  }
+  .flow-step .txt { color: #6b6047; }
+  .flow-step .txt b { color: #33302a; }
+  .flow-step .arrow { color: #b3a582; }
+  .flow-hr { height: 1px; margin: 2px 0; background: #ecdcae; }
+  .flow-note { font-size: 10.5px; color: #a2957a; line-height: 1.6; padding-left: 26px; }
+
+  /* ============ 说明区 ============ */
+  .spec { max-width: 1120px; margin: 48px auto 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 18px; }
+  .spec-box { padding: 16px 18px; border-radius: 12px; background: #12141a; border: 1px solid #262a35; }
+  .spec-box h2 { font-size: 13px; font-weight: 700; color: #dfe4f0; margin-bottom: 10px; }
+  .spec-box h2 em { font-style: normal; color: #e0b45a; margin-right: 6px; font-family: Consolas, monospace; font-size: 12px; }
+  .spec-box ul { list-style: none; display: flex; flex-direction: column; gap: 7px; }
+  .spec-box li { font-size: 12px; line-height: 1.65; color: #a6adbd; padding-left: 12px; position: relative; }
+  .spec-box li::before { content: ""; position: absolute; left: 0; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: #4b5263; }
+  .spec-box li b { color: #e2e7f2; font-weight: 600; }
+  .spec-box code { font: 11px/1.6 Consolas, monospace; color: #ffd28a; background: rgba(224,164,88,.10); padding: 1px 4px; border-radius: 4px; }
+  .spec-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .spec-table th, .spec-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #232733; vertical-align: top; }
+  .spec-table th { color: #7f8798; font-weight: 600; font-size: 11px; }
+  .spec-table td { color: #b9c0cf; line-height: 1.6; }
+  .spec-table td:first-child { color: #e2e7f2; white-space: nowrap; }
+  .ask {
+    max-width: 1120px; margin: 22px auto 0; padding: 16px 18px; border-radius: 12px;
+    background: linear-gradient(180deg, rgba(224,164,88,.10), rgba(224,164,88,.035));
+    border: 1px solid rgba(224,164,88,.32);
+    font-size: 12.5px; line-height: 1.9; color: #ebdcc2;
+  }
+  .ask h2 { font-size: 13px; color: #f0d8a8; margin-bottom: 8px; }
+  .ask ol { margin-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+  .ask b { color: #ffe9bd; }
+  .ask .pick { color: #8fdc9b; font-weight: 700; }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>便签 · 文件路径 → 打开文件 <span>设计稿 v1</span></h1>
+  <p>
+    便签里可以放本地文件（Excel / PDF / 图纸 / 文件夹…），点一下就打开；路径直接贴在正文里，不用另存字段。
+    入口三处：工具栏 <kbd>＋文件</kbd>、<kbd>Ctrl+V</kbd> 粘贴文件或路径、手打路径自动识别。
+    文件不在原处时变成灰色删除线，点一下可以「重新定位」。
+  </p>
+</div>
+
+<div class="deck">
+
+  <!-- 1. 工具栏添加 -->
+  <div class="card">
+    <div class="card-cap"><b>① 添加文件</b><em>＋文件</em><span>工具栏按钮 → 选择文件 → 插到光标处</span></div>
+    <div class="win">
+      <div class="note-frame">
+        <div class="note-inner">
+          <div class="note-head">
+            <span class="note-title">夹具改版 · 评审</span>
+            <span class="note-btn">📌</span>
+            <span class="note-btn">＋图</span>
+            <span class="note-btn fresh dash-ring">＋文件</span>
+            <span class="note-btn">预览</span>
+            <span class="note-btn close">×</span>
+          </div>
+          <div class="note-meta">
+            <span class="note-state open">○ 未完成</span>
+            <span class="note-meta-item">创建 <b>12-09</b></span>
+            <span class="note-meta-spacer"></span>
+            <span class="note-due-btn">＋ 预期完成时间</span>
+          </div>
+          <div class="note-body">
+            <div class="edit-text">
+              <span class="muted">## 评审材料</span><br />
+              - 报价单：<span class="path">D:\项目\2026\报价单_v3.xlsx</span><br />
+              - 图纸：<span class="path">\\nas\工艺\夹具总装.dwg</span><span class="caret"></span><br />
+              - 需求：<span class="path">"C:\Users\zc\Desktop\需求 说明.pdf"</span><br />
+              <span class="muted">（路径含空格时用引号包起来）</span>
+            </div>
+          </div>
+          <div class="note-foot">
+            <span>Markdown · 双击任务可再次打开</span>
+            <span class="right">已保存</span>
+          </div>
+        </div>
+      </div>
+      <div class="badge-new" style="left: 236px; top: 3px;">新增</div>
+      <div class="pop" style="right: 6px; top: 52px;">
+        <div class="pop-item"><span class="ico">📄</span>选择文件…<span class="kbd">可多选</span></div>
+        <div class="pop-item"><span class="ico">📁</span>选择文件夹…</div>
+        <div class="pop-sep"></div>
+        <div class="pop-item"><span class="ico">📋</span>粘贴路径<span class="kbd">Ctrl+V</span></div>
+        <div class="pop-note">选中后把路径插到光标处；正文里已有路径也能直接点开。</div>
+      </div>
+      <div class="tip" style="right: 18px; bottom: 4px;">
+        <span class="k">点「＋文件」</span> → 选中 → 路径落到光标处
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. 预览态胶囊 -->
+  <div class="card">
+    <div class="card-cap"><b>② 预览态：文件胶囊</b><span>文件名当主角，路径缩在后面；过长自动省略</span></div>
+    <div class="win">
+      <div class="note-frame">
+        <div class="note-inner">
+          <div class="note-head">
+            <span class="note-title">夹具改版 · 评审</span>
+            <span class="note-btn">📌</span>
+            <span class="note-btn">＋图</span>
+            <span class="note-btn">＋文件</span>
+            <span class="note-btn">编辑</span>
+            <span class="note-btn close">×</span>
+          </div>
+          <div class="note-meta">
+            <span class="note-state open">○ 未完成</span>
+            <span class="note-meta-item">创建 <b>12-09</b></span>
+            <span class="note-meta-spacer"></span>
+            <span class="note-due-btn">＋ 预期完成时间</span>
+          </div>
+          <div class="note-body">
+            <div class="note-preview">
+              <h3>评审材料</h3>
+              <div class="chip-row"><span class="row-label"><b>报价</b></span>
+                <span class="fchip"><span class="ftype xls">XLSX</span><span class="fname">报价单_v3.xlsx</span><span class="fpath">D:\项目\2026\…</span></span>
+              </div>
+              <div class="chip-row"><span class="row-label"><b>图纸</b></span>
+                <span class="fchip"><span class="ftype dwg">DWG</span><span class="fname">夹具总装.dwg</span><span class="fpath">\\nas\工艺\…</span></span>
+              </div>
+              <div class="chip-row"><span class="row-label"><b>需求</b></span>
+                <span class="fchip"><span class="ftype pdf">PDF</span><span class="fname">需求 说明.pdf</span><span class="fpath">C:\Users\zc\…</span></span>
+              </div>
+              <div class="chip-row"><span class="row-label"><b>归档</b></span>
+                <span class="fchip"><span class="ftype zip">ZIP</span><span class="fname">过程资料.zip</span><span class="fpath">D:\项目\2026\…</span></span>
+              </div>
+              <div class="chip-row"><span class="row-label"><b>目录</b></span>
+                <span class="fchip"><span class="ftype dir">DIR</span><span class="fname">现场照片</span><span class="fpath">E:\回访\2026-11\…</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="note-foot"><span>预览</span><span class="right">点胶囊即用默认程序打开</span></div>
+        </div>
+      </div>
+      <div class="tip" style="left: 44px; bottom: 6px;">
+        <span class="k">完整路径：</span>D:\项目\2026\报价\报价单_v3.xlsx
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. 粘贴 / 拖入 -->
+  <div class="card">
+    <div class="card-cap"><b>③ 粘贴 / 拖入</b><span>三种来源都落到同一结果：正文里一段可点的路径</span></div>
+    <div class="win">
+      <div class="note-frame">
+        <div class="note-inner">
+          <div class="note-head">
+            <span class="note-title">粘贴与拖入</span>
+            <span class="note-btn">📌</span>
+            <span class="note-btn">＋图</span>
+            <span class="note-btn">＋文件</span>
+            <span class="note-btn">预览</span>
+            <span class="note-btn close">×</span>
+          </div>
+          <div class="note-body">
+            <div class="flow">
+              <div class="flow-step"><span class="n">1</span><span class="txt">资源管理器里 <b>复制文件</b></span><span class="arrow">→</span><span class="fchip"><span class="ftype xls">XLSX</span><span class="fname">报价单_v3.xlsx</span></span></div>
+              <div class="flow-note">Ctrl+V：剪贴板里是文件就插它的路径（不是图片时不再拦截）</div>
+              <div class="flow-hr"></div>
+              <div class="flow-step"><span class="n">2</span><span class="txt">复制一段 <b>路径文本</b></span><span class="arrow">→</span><span class="path" style="color:#1a56a8;text-decoration:underline;">D:\项目\2026\…\报价单_v3.xlsx</span></div>
+              <div class="flow-note">粘进来后立刻识别成可点路径，编辑态也生效</div>
+              <div class="flow-hr"></div>
+              <div class="flow-step"><span class="n">3</span><span class="txt">直接从资源管理器 <b>拖进便签</b></span><span class="arrow">→</span><span class="fchip"><span class="ftype pdf">PDF</span><span class="fname">需求 说明.pdf</span></span></div>
+              <div class="flow-note">Electron 版支持拖放；Tk 版先用「复制 + Ctrl+V」代替</div>
+            </div>
+          </div>
+          <div class="note-foot"><span>编辑态</span><span class="right">同一个文件重复插入会被识别到</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. 右键菜单 -->
+  <div class="card">
+    <div class="card-cap"><b>④ 打开与右键菜单</b><span>左键打开、右键更多动作</span></div>
+    <div class="win">
+      <div class="note-frame">
+        <div class="note-inner">
+          <div class="note-head">
+            <span class="note-title">夹具改版 · 评审</span>
+            <span class="note-btn">📌</span>
+            <span class="note-btn">＋图</span>
+            <span class="note-btn">＋文件</span>
+            <span class="note-btn">编辑</span>
+            <span class="note-btn close">×</span>
+          </div>
+          <div class="note-body">
+            <div class="note-preview">
+              <h3>评审材料</h3>
+              <div class="chip-row"><span class="row-label"><b>报价</b></span>
+                <span class="fchip dash-ring"><span class="ftype xls">XLSX</span><span class="fname">报价单_v3.xlsx</span><span class="fpath">D:\项目\2026\…</span></span>
+              </div>
+              <div class="chip-row"><span class="row-label"><b>图纸</b></span>
+                <span class="fchip"><span class="ftype dwg">DWG</span><span class="fname">夹具总装.dwg</span><span class="fpath">\\nas\工艺\…</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="note-foot"><span>预览</span><span class="right">单击 = 打开文件</span></div>
+        </div>
+      </div>
+      <div class="ctx" style="left: 42px; top: 176px;">
+        <div class="ctx-item hot"><span class="ico">📄</span>打开文件<span class="key">Enter</span></div>
+        <div class="ctx-item"><span class="ico">📁</span>打开所在文件夹<span class="key">F4</span></div>
+        <div class="ctx-item"><span class="ico">📋</span>复制完整路径</div>
+        <div class="ctx-item"><span class="ico">✎</span>重新定位…</div>
+        <div class="ctx-sep"></div>
+        <div class="ctx-item danger"><span class="ico">✕</span>移除链接</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. 失效文件 -->
+  <div class="card">
+    <div class="card-cap"><b>⑤ 文件不在了</b><span>灰 + 删除线，点「重新定位」换新路径</span></div>
+    <div class="win">
+      <div class="note-frame">
+        <div class="note-inner">
+          <div class="note-head">
+            <span class="note-title">夹具改版 · 评审</span>
+            <span class="note-btn">📌</span>
+            <span class="note-btn">＋图</span>
+            <span class="note-btn">＋文件</span>
+            <span class="note-btn">编辑</span>
+            <span class="note-btn close">×</span>
+          </div>
+          <div class="note-meta">
+            <span class="note-state open">○ 未完成</span>
+            <span class="note-meta-item">创建 <b>12-09</b></span>
+            <span class="note-meta-spacer"></span>
+            <span class="note-due-btn">＋ 预期完成时间</span>
+          </div>
+          <div class="note-body">
+            <div class="note-preview">
+              <h3>评审材料</h3>
+              <div class="chip-row"><span class="row-label"><b>报价</b></span>
+                <span class="fchip"><span class="ftype xls">XLSX</span><span class="fname">报价单_v3.xlsx</span><span class="fpath">D:\项目\2026\…</span></span>
+              </div>
+              <div class="chip-row"><span class="row-label"><b>图纸</b></span>
+                <span class="fchip bad"><span class="ftype dwg">DWG</span><span class="fname">夹具总装_旧.dwg</span><span class="fpath">D:\桌面\…</span></span>
+              </div>
+              <p class="dim" style="font-size:11px;margin-top:6px;">这张图纸被移动或删除了。</p>
+            </div>
+          </div>
+          <div class="note-foot"><span>预览</span><span class="right" style="color:#9c3a2e;">2 个文件，1 个找不到</span></div>
+        </div>
+      </div>
+      <div class="pop" style="right: 20px; bottom: 58px; width: 246px;">
+        <div class="pop-note" style="padding-bottom:0;">找不到 <b>夹具总装_旧.dwg</b></div>
+        <div class="pop-item"><span class="ico">🔍</span>重新定位…<span class="kbd">选新文件</span></div>
+        <div class="pop-item"><span class="ico">📁</span>打开所在文件夹</div>
+        <div class="pop-item"><span class="ico">✕</span>移除链接</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. 边界情况 -->
+  <div class="card">
+    <div class="card-cap"><b>⑥ 边界情况</b><span>带空格 / 中文 / 长路径 / 与网址混排</span></div>
+    <div class="win">
+      <div class="note-frame">
+        <div class="note-inner">
+          <div class="note-head">
+            <span class="note-title">各种路径写法</span>
+            <span class="note-btn">📌</span>
+            <span class="note-btn">＋图</span>
+            <span class="note-btn">＋文件</span>
+            <span class="note-btn">预览</span>
+            <span class="note-btn close">×</span>
+          </div>
+          <div class="note-body">
+            <div class="note-preview" style="line-height:1.8;">
+              <p><span class="dim">本机：</span></p>
+              <div class="chip-row"><span class="fchip"><span class="ftype doc">DOCX</span><span class="fname">评审纪要 2026-12-09.docx</span><span class="fpath">D:\项目\…</span></span></div>
+              <p><span class="dim">网络共享（UNC）：</span></p>
+              <div class="chip-row"><span class="fchip"><span class="ftype dwg">DWG</span><span class="fname">夹具总装.dwg</span><span class="fpath">\\nas\工艺\…</span></span></div>
+              <p><span class="dim">和网址混排：</span></p>
+              <p>先看 <a href="#">docs.fscut.com/display/TubePro</a> 的说明，再对 <span class="fchip"><span class="ftype pdf">PDF</span><span class="fname">需求 说明.pdf</span></span> 逐条过。</p>
+              <p><span class="dim">同一行两个文件：</span></p>
+              <div class="chip-row">
+                <span class="fchip"><span class="ftype xls">XLSX</span><span class="fname">报价单_v3.xlsx</span></span>
+                <span class="fchip"><span class="ftype pdf">PDF</span><span class="fname">需求 说明.pdf</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="note-foot"><span>预览</span><span class="right">识别不了的路径保持原文，不会变成坏链接</span></div>
+        </div>
+      </div>
+      <div class="tip" style="right: 10px; bottom: 2px;">
+        <span class="k">鼠标悬停</span> 看完整路径 · <span class="k">单击</span> 打开
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ============ 交互说明 ============ -->
+<div class="spec">
+
+  <div class="spec-box">
+    <h2><em>01</em>添加入口</h2>
+    <ul>
+      <li><b>＋文件 按钮</b>：便签头「＋图」右边，弹小菜单「选择文件… / 选择文件夹… / 粘贴路径」，多选时逐个插到光标处。</li>
+      <li><b>Ctrl+V</b>：剪贴板是文件（资源管理器复制）→ 插路径；是路径文本 → 插原文，识别后立即变可点。</li>
+      <li><b>拖入</b>：Electron 版支持；Tk 版先不做拖放（用复制 + Ctrl+V）。</li>
+      <li><b>手打</b>：边打字边识别（像现在的网址高亮，350ms 防抖）。</li>
+    </ul>
+  </div>
+
+  <div class="spec-box">
+    <h2><em>02</em>识别规则</h2>
+    <ul>
+      <li><b>绝对路径</b>：<code>C:\…</code> <code>D:/…</code> <code>\\server\share\…</code>；相对路径不识别，避免误判普通文字。</li>
+      <li><b>结束位置</b>：识别到已知扩展名或路径结尾，句末的 <code>。，、；：</code> 和右括号不计入。</li>
+      <li><b>空格</b>：带空格时用英文引号包起来（<code>"C:\My Files\a.pdf"</code>），识别时去掉外层引号。</li>
+      <li><b>目录</b>：以 <code>\</code> 结尾且存在的目录也算一个链接；文件夹图标区分。</li>
+      <li><b>不冲突</b>：<code>![](图片)</code> 语法优先，网址（http/https）仍走原逻辑。</li>
+    </ul>
+  </div>
+
+  <div class="spec-box">
+    <h2><em>03</em>显示</h2>
+    <ul>
+      <li><b>预览态</b>：文件胶囊 = 类型徽标 + 文件名 + 灰色路径；宽度不够时先省略路径，再省略文件名中段。</li>
+      <li><b>编辑态</b>：保持纯文本（方便改），只是路径文字变蓝色下划线，和网址一致；点一下就打开。</li>
+      <li><b>悬停</b>：完整路径提示（100ms 后出现）。</li>
+      <li><b>失效</b>：灰色 + 删除线；便签底部状态栏提示「N 个文件，M 个找不到」。</li>
+    </ul>
+  </div>
+
+  <div class="spec-box">
+    <h2><em>04</em>打开</h2>
+    <ul>
+      <li><b>单击 / 双击</b>：用默认程序打开（Tk <code>os.startfile</code>，Electron <code>shell.openPath</code>）。</li>
+      <li><b>文件夹链接</b>：直接打开该目录。</li>
+      <li><b>打开所在文件夹</b>：<code>explorer /select,</code>（Electron <code>showItemInFolder</code>）。</li>
+      <li><b>找不到文件</b>：底部弹一条红色提示，附「重新定位…」；不会静默失败。</li>
+      <li><b>网络路径</b>：打不开时提示「共享未连接」，不重试、不卡界面。</li>
+    </ul>
+  </div>
+
+  <div class="spec-box" style="grid-column: span 2;">
+    <h2><em>05</em>存储与实现要点</h2>
+    <table class="spec-table">
+      <tr><th>项</th><th>做法</th></tr>
+      <tr><td>存储</td><td>路径直接留在便签正文里（<b>不改数据库、不加字段</b>），已有的便签自动支持。</td></tr>
+      <tr><td>Tk 版</td><td><code>FILE_RE</code> 识别 + <code>path</code> 标签（单击打开），预览态渲染成「图标 + 文件名 + 路径」的文本组合（Tk 没有内联胶囊，用字符图标 + 着色代替）。</td></tr>
+      <tr><td>Electron 版</td><td>正则同款；预览态渲染真正的胶囊；编辑态用已有点击层（<code>note-link-hit</code>）叠加可点区域；主进程新增 <code>shell:open-path</code> / <code>shell:show-in-folder</code>。</td></tr>
+      <tr><td>性能</td><td>失效检测只在「打开便签」和「点击时」做（<code>os.path.exists</code> 批量一次），不做轮询。</td></tr>
+      <tr><td>自检</td><td>识别测试用例（含空格/引号/中文/UNC/尾随标点/不存在的文件）放进 <code>selftest.py</code>。</td></tr>
+    </table>
+  </div>
+
+</div>
+
+<div class="ask">
+  <h2>需要你拍板</h2>
+  <ol>
+    <li><b>路径怎么写</b>：<span class="pick">A. 裸路径自动识别（推荐）</span> —— 直接打/贴 <code>D:\…\x.xlsx</code>，最省事；B. 显式标记 <code>[名称](路径)</code>，可控但要记语法；C. <code>[[路径]]</code>，最不容易误判。</li>
+    <li><b>入口范围</b>：只做「＋文件」按钮 + 手打识别，还是把 <b>Ctrl+V 粘贴文件 / 拖入</b>一起做？（推荐全做，成本不高）</li>
+    <li><b>先做哪个版本</b>：Tk 主版（正式在用的）、Electron 版，还是两个一起？</li>
+  </ol>
+</div>
+
+</body>
+</html>
