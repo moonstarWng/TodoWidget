@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>待办清单 · 便签内搜索 设计稿 v1</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh; padding: 32px 28px 64px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    font-size: 13px; color: #e6e8ee;
+    background:
+      radial-gradient(1100px 520px at 12% -10%, rgba(195,154,63,.10), transparent 60%),
+      radial-gradient(900px 480px at 92% 4%, rgba(91,156,255,.07), transparent 60%),
+      #0b0c10;
+  }
+  .page-head { max-width: 1500px; margin: 0 auto 26px; }
+  .page-head h1 { font-size: 20px; font-weight: 700; }
+  .page-head h1 span { color: #c39a3f; }
+  .page-head p { margin-top: 8px; color: #8c93a3; font-size: 12.5px; line-height: 1.7; }
+  .page-head kbd {
+    display: inline-block; min-width: 20px; padding: 1px 6px; margin: 0 2px;
+    border-radius: 4px; background: #1c1f27; border: 1px solid #333846; color: #cfd6e6;
+    font: 11px/1.6 Consolas, monospace; text-align: center;
+  }
+  .deck { max-width: 1500px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 26px 30px; align-items: flex-start; }
+  .card { width: 496px; }
+  .card.narrow { width: 328px; }
+  .card-cap { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px 2px; }
+  .card-cap b { font-size: 12.5px; font-weight: 600; color: #d7dbe6; }
+  .card-cap span { font-size: 11px; color: #6b7283; }
+  .win { position: relative; padding: 24px; }
+
+  /* ============ 便签窗（和线上一致的米黄纸） ============ */
+  .note-frame {
+    position: relative;
+    height: 368px;
+    display: flex; flex-direction: column;
+    border-radius: 12px;
+    border: 1px solid #c9b481;
+    background: #f7ebc9;
+    color: #33302a;
+    box-shadow: 0 6px 16px rgba(0,0,0,.42), 0 1px 5px rgba(0,0,0,.28);
+    overflow: hidden;
+  }
+  .note-head {
+    flex: none; height: 36px; display: flex; align-items: center; gap: 3px;
+    padding: 0 6px 0 12px; background: #ecdcae; border-bottom: 1px solid #c9b481;
+  }
+  .note-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note-btn { height: 24px; padding: 0 7px; border-radius: 6px; font-size: 11px; color: #857a5f; display: inline-flex; align-items: center; }
+  .note-btn.close { font-size: 14px; }
+  .note-meta {
+    flex: none; min-height: 30px; display: flex; align-items: center; gap: 9px;
+    padding: 0 10px 0 12px; background: rgba(236, 220, 174, .58);
+    border-bottom: 1px solid rgba(201, 180, 129, .65);
+    font-size: 10.5px; color: #857a5f; white-space: nowrap; overflow: hidden;
+  }
+  .note-state { flex: none; height: 17px; padding: 0 7px; border-radius: 999px; display: inline-flex; align-items: center; font-size: 10px; font-weight: 600; }
+  .note-state.open { background: #f2e2b6; color: #7a5c1f; box-shadow: inset 0 0 0 1px #d9c184; }
+  .note-meta-item { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .note-meta-item b { font-weight: 600; color: #6b6047; }
+  .note-meta-spacer { flex: 1; min-width: 6px; }
+  .note-due-btn {
+    flex: none; height: 20px; padding: 0 7px; border-radius: 5px;
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10.5px; font-weight: 600; color: #9c3a2e;
+    background: #fbe2dc; box-shadow: inset 0 0 0 1px #d99a8c;
+  }
+
+  /* ============ 新增：便签里的查找栏 ============ */
+  .note-find {
+    flex: none;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px 0 10px;
+    background: #e8d7a8;
+    border-bottom: 1px solid #c9b481;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.28);
+  }
+  .find-field {
+    flex: 1;
+    min-width: 0;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 6px;
+    border-radius: 5px;
+    background: #fff9e8;
+    border: 1px solid #d9c184;
+  }
+  .find-field.focus { border-color: #b3924d; box-shadow: 0 0 0 2px rgba(179,146,77,.18); }
+  .find-field svg { flex: none; color: #a2957a; }
+  .find-field.focus svg { color: #8a6d2b; }
+  .find-input { flex: 1; min-width: 0; font: inherit; font-size: 12px; color: #33302a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .find-input.ph { color: #b3a582; }
+  .find-count {
+    flex: none;
+    min-width: 28px;
+    text-align: right;
+    font-size: 10.5px;
+    color: #857a5f;
+    font-variant-numeric: tabular-nums;
+  }
+  .find-count.none { color: #a83a2e; font-weight: 600; }
+  .find-nav {
+    flex: none; width: 20px; height: 20px; border-radius: 4px;
+    display: grid; place-items: center; font-size: 11px; color: #857a5f;
+  }
+  .find-nav.off { opacity: .35; }
+  .find-close { width: 21px; height: 21px; font-size: 12px; }
+
+  .note-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  .note-preview { width: 100%; overflow: hidden; padding: 10px 14px; font-size: 13px; line-height: 1.75; }
+  .note-preview h2 { font-size: 15px; margin: 2px 0 6px; }
+  .note-preview p { margin: 0 0 6px; }
+  .note-preview ul { margin: 0 0 6px 20px; }
+  .note-preview code { padding: 1px 4px; border-radius: 4px; background: #ead9a9; color: #7a5c1f; font-family: Consolas, monospace; font-size: 12px; }
+  .note-preview a { color: #1a56a8; text-decoration: underline; }
+  .hit {
+    background: rgba(240, 195, 90, .55);
+    border-radius: 2px;
+    padding: 0 1px;
+    box-shadow: inset 0 -1px 0 rgba(169, 127, 34, .55);
+  }
+  .hit.current {
+    background: #f3c766;
+    box-shadow: inset 0 0 0 1px #a97f22;
+  }
+  .note-editbox {
+    width: 100%;
+    min-height: 100%;
+    padding: 10px 14px;
+    font-size: 13px;
+    line-height: 1.75;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: #33302a;
+  }
+  .note-editbox .sel {
+    background: #f0c96b;
+    box-shadow: inset 0 0 0 1px #a97f22;
+    border-radius: 2px;
+  }
+  .note-editbox .caret {
+    display: inline-block;
+    width: 1px;
+    height: 15px;
+    vertical-align: -2px;
+    background: #33302a;
+  }
+  .note-foot {
+    flex: none; height: 26px; display: flex; align-items: center; gap: 8px;
+    padding: 0 8px 0 12px; border-top: 1px solid rgba(201, 180, 129, .7);
+    font-size: 10px; color: #857a5f;
+  }
+  .note-foot .right { margin-left: auto; }
+
+  /* 方案 B：浮在正文右上角的查找卡片 */
+  .find-float {
+    position: absolute;
+    z-index: 3;
+    top: 72px;
+    right: 12px;
+    width: 250px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+    border-radius: 7px;
+    background: #ecdcae;
+    border: 1px solid #c9b481;
+    box-shadow: 0 8px 22px rgba(60, 40, 10, .26);
+  }
+
+  /* ============ 说明区 ============ */
+  .spec { max-width: 1500px; margin: 44px auto 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; }
+  .spec-box { padding: 16px 18px; border-radius: 12px; background: #12141a; border: 1px solid #262a35; }
+  .spec-box h2 { font-size: 13px; font-weight: 700; color: #dfe4f0; margin-bottom: 10px; }
+  .spec-box h2 em { font-style: normal; color: #e0b45a; margin-right: 6px; font-family: Consolas, monospace; font-size: 12px; }
+  .spec-box ul { list-style: none; display: flex; flex-direction: column; gap: 7px; }
+  .spec-box li { font-size: 12px; line-height: 1.65; color: #a6adbd; padding-left: 12px; position: relative; }
+  .spec-box li::before { content: ""; position: absolute; left: 0; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: #4b5263; }
+  .spec-box li b { color: #e2e7f2; font-weight: 600; }
+  .spec-box code { font: 11px/1.6 Consolas, monospace; color: #ffd28a; background: rgba(224,164,88,.10); padding: 1px 4px; border-radius: 4px; }
+  .spec-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .spec-table th, .spec-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #232733; vertical-align: top; }
+  .spec-table th { color: #7f8798; font-weight: 600; font-size: 11px; }
+  .spec-table td { color: #b9c0cf; line-height: 1.6; }
+  .spec-table td:first-child { color: #e2e7f2; white-space: nowrap; }
+  .ask {
+    max-width: 1500px; margin: 20px auto 0; padding: 14px 18px; border-radius: 12px;
+    background: linear-gradient(180deg, rgba(224,164,88,.10), rgba(224,164,88,.035));
+    border: 1px solid rgba(224,164,88,.32);
+    font-size: 12.5px; line-height: 1.8; color: #ebdcc2;
+  }
+  .ask b { color: #fff4e0; }
+  .ask ol { margin: 4px 0 0 18px; }
+  .ask code { font: 11.5px Consolas, monospace; color: #ffd28a; }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>便签内搜索 · <span>Ctrl+F</span> 设计稿 v1</h1>
+  <p>
+    在便签窗口里按 <kbd>Ctrl</kbd>+<kbd>F</kbd>，正文上方展开一条查找栏，只搜当前这篇便签；
+    预览态高亮全部命中，编辑态用原生选中定位。主界面搜索（含便签内容）保持现在的样子。
+  </p>
+</div>
+
+<div class="deck" id="deck"></div>
+
+<div class="spec">
+  <div class="spec-box">
+    <h2><em>01</em>交互</h2>
+    <table class="spec-table">
+      <tr><th>按键</th><th>行为</th></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>在便签窗口里打开查找栏并聚焦输入框；已打开时再按 = 全选当前关键词</td></tr>
+      <tr><td>输入</td><td>实时查找当前便签正文；预览态高亮全部命中，默认定位第 1 处</td></tr>
+      <tr><td><kbd>Enter</kbd> / <kbd>↓</kbd></td><td>下一处，正文自动滚到可见位置，到头循环</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd> / <kbd>↑</kbd></td><td>上一处</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>关闭查找栏、清掉高亮；正文滚动位置保留</td></tr>
+      <tr><td>再次 Ctrl+F</td><td>保留上次关键词并全选（和浏览器查找一致）</td></tr>
+      <tr><td>编辑 ↔ 预览</td><td>查找栏留着，关键词不丢；编辑态重新选中，预览态重新高亮</td></tr>
+    </table>
+  </div>
+
+  <div class="spec-box">
+    <h2><em>02</em>视觉规格</h2>
+    <ul>
+      <li>位置：元信息条下面、正文上面，整条 <b>32px</b>；展开后正文区少 32px</li>
+      <li>底色 <code>#e8d7a8</code>，下边框 1px <code>#c9b481</code>，和便签标题栏同一套米色</li>
+      <li>输入框：22px 高、圆角 5px、底色 <code>#fff9e8</code>；聚焦描边 <code>#b3924d</code> + 18% 外发光</li>
+      <li>计数 <code>2/4</code>：10.5px 等宽数字；0 命中变红 <span style="color:#a83a2e">#a83a2e</span></li>
+      <li>命中高亮：<code>rgba(240,195,90,.55)</code> 底 + 2px 圆角；当前命中加 1px <code>#a97f22</code> 内描边</li>
+      <li>编辑态选中色也统一成琥珀 <code>#f0c96b</code>（<code>::selection</code>），不用系统蓝</li>
+      <li>展开动效：高度 0→32 + 淡入，120ms ease</li>
+    </ul>
+  </div>
+
+  <div class="spec-box">
+    <h2><em>03</em>搜索范围</h2>
+    <ul>
+      <li>只搜<b>当前便签的正文</b>，不跨便签；任务标题就在窗口顶栏，不重复参与</li>
+      <li>中文按字面匹配，英文不区分大小写；不做正则、不支持整词</li>
+      <li>图片的 <code>![](路径)</code> 不作为文字命中；图片的说明文字按普通文字处理</li>
+      <li>计数和导航按「正文里实际出现的次数」算；预览里能看到的命中都会被高亮</li>
+      <li>和主界面搜索互不影响：主界面 Ctrl+F 仍然搜当前清单（标题 + 便签内容）</li>
+      <li>便签正文本身没有被改动的风险：查找只是选择/高亮，不写文件</li>
+    </ul>
+  </div>
+
+  <div class="spec-box">
+    <h2><em>04</em>编辑态的处理</h2>
+    <ul>
+      <li>编辑态：所有命中垫一层琥珀色高亮（按 textarea 的字体宽度镜像测量），当前命中再加描边，同时 <code>setSelectionRange</code> 选中当前项</li>
+      <li>查找框保持焦点，Enter / ↑↓ 可以连续导航；正文滚动、改窗口大小时高亮会重新测量位置</li>
+      <li>光标在 textarea 里正常打字时，查找栏不抢焦点；按 Ctrl+F 才切到查找框</li>
+      <li>切换「编辑 / 预览」后自动重新定位到当前命中</li>
+    </ul>
+  </div>
+</div>
+
+<div class="ask">
+  <b>已确认：</b>① 查找栏放正文顶部整条；② 编辑态定位；③ 关闭后保留上次关键词。
+  实现时编辑态也加了一层琥珀高亮（不是只选中一处），预览/编辑都能看见全部命中。
+</div>
+
+<script>
+  const SEARCH_ICON = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4 14 14"/></svg>';
+  const CLOCK = '<svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.2 1.4"/></svg>';
+
+  function findBar(config) {
+    const { query = "", count = "", none = false, focus = false, float = false, disabled = false } = config;
+    return `<div class="${float ? "find-float" : "note-find"}">
+      <div class="find-field${focus ? " focus" : ""}">
+        ${SEARCH_ICON}
+        <span class="find-input${query ? "" : " ph"}">${query || "在便签里查找…"}</span>
+      </div>
+      ${count ? `<span class="find-count${none ? " none" : ""}">${count}</span>` : ""}
+      <span class="find-nav${disabled || none || !count ? " off" : ""}">↑</span>
+      <span class="find-nav${disabled || none || !count ? " off" : ""}">↓</span>
+      <span class="find-nav find-close">✕</span>
+    </div>`;
+  }
+
+  const PREVIEW = `
+    <h2><mark class="hit">评审</mark>要点</h2>
+    <p>周三 14:00，带上上一版原型，重点<mark class="hit current">评审</mark>交互稿。</p>
+    <ul>
+      <li>登录 / 权限流程<mark class="hit">评审</mark></li>
+      <li>导出按钮的样式</li>
+      <li>搜索入口文案</li>
+    </ul>
+    <p>会议结束后把<mark class="hit">评审</mark>结论发到产品群。</p>`;
+
+  const EDIT_TEXT = `## 评审要点
+周三 14:00，带上上一版原型，重点<span class="sel">评审</span><span class="caret"></span>交互稿。
+
+- 登录 / 权限流程评审
+- 导出按钮的样式
+- 搜索入口文案
+
+会议结束后把评审结论发到产品群。`;
+
+  function noteCard(config) {
+    const find = config.find
+      ? findBar({ ...config.find, float: false })
+      : "";
+    const body = config.edit
+      ? `<div class="note-editbox">${EDIT_TEXT}</div>`
+      : `<div class="note-preview">${PREVIEW}</div>`;
+    const float = config.floatFind ? findBar({ ...config.floatFind, float: true }) : "";
+    return `
+      <div class="win">
+        <div class="note-frame">
+          <div class="note-head">
+            <span class="note-title">需求评审会议</span>
+            <span class="note-btn">📌</span>
+            <span class="note-btn">＋图</span>
+            <span class="note-btn">${config.edit ? "预览" : "编辑"}</span>
+            <span class="note-btn close">×</span>
+          </div>
+          <div class="note-meta">
+            <span class="note-state open">○ 未完成</span>
+            <span class="note-meta-item">创建 <b>12-01 09:30</b></span>
+            <span class="note-meta-spacer"></span>
+            <span class="note-due-btn">${CLOCK} 12-05 · 超期 4 天</span>
+          </div>
+          ${find}
+          <div class="note-body">${body}</div>
+          <div class="note-foot">
+            <span>${config.edit ? "Markdown · 双击任务可再次打开" : "预览"}</span>
+            <span class="right">已保存</span>
+          </div>
+          ${float}
+        </div>
+      </div>`;
+  }
+
+  const cards = [
+    {
+      cap: "A · 预览态 · 查找命中",
+      hint: "全部高亮，当前一处加描边",
+      html: noteCard({ find: { query: "评审", count: "2/4", focus: true } })
+    },
+    {
+      cap: "B · 编辑态 · 选中定位",
+      hint: "当前命中用琥珀色选中",
+      html: noteCard({ edit: true, find: { query: "评审", count: "2/4", focus: true } })
+    },
+    {
+      cap: "C · 无命中",
+      hint: "计数变红，正文保持不变",
+      html: noteCard({ find: { query: "周报", count: "0", none: true } })
+    },
+    {
+      cap: "D · 刚按 Ctrl+F",
+      hint: "空输入，聚焦描边",
+      html: noteCard({ find: { query: "", count: "", focus: true, disabled: true } })
+    },
+    {
+      cap: "E · 窄便签 280px",
+      hint: "计数 + ↑↓ + ✕ 仍然放得下",
+      cls: "narrow",
+      html: noteCard({ find: { query: "评审", count: "2/4" } })
+    },
+    {
+      cap: "F · 方案 B：浮层查找",
+      hint: "不占正文高度，但会盖住几行",
+      html: noteCard({ floatFind: { query: "评审", count: "2/4", focus: true } })
+    }
+  ];
+
+  const deck = document.getElementById("deck");
+  for (const card of cards) {
+    const el = document.createElement("div");
+    el.className = "card " + (card.cls || "");
+    el.innerHTML = `<div class="card-cap"><b>${card.cap}</b><span>${card.hint}</span></div>${card.html}`;
+    deck.appendChild(el);
+  }
+</script>
+</body>
+</html>

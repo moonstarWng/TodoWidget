@@ -1803,6 +1803,103 @@ ipcMain.handle("note:pick-image", async (event) => {
   }
 });
 
+/**
+ * 便签里选文件：可以多选，返回绝对路径数组（取消时返回空数组）
+ * @param {object} event ipc 事件
+ */
+ipcMain.handle("note:pick-file", async (event) => {
+  const win = windowOf(event);
+  const result = await dialog.showOpenDialog(win || mainWindow, {
+    title: "选择文件",
+    properties: ["openFile", "multiSelections"],
+  });
+  if (result.canceled) return [];
+  return result.filePaths;
+});
+
+/**
+ * 便签里选文件夹，返回带结尾分隔符的绝对路径（取消时返回空串）
+ * @param {object} event ipc 事件
+ */
+ipcMain.handle("note:pick-folder", async (event) => {
+  const win = windowOf(event);
+  const result = await dialog.showOpenDialog(win || mainWindow, {
+    title: "选择文件夹",
+    properties: ["openDirectory"],
+  });
+  if (result.canceled || !result.filePaths.length) return "";
+  const dir = result.filePaths[0];
+  return /[\\/]$/.test(dir) ? dir : dir + path.sep;
+});
+
+/**
+ * 批量看路径还在不在，预览里的文件胶囊据此变灰/加删除线
+ * @param {Array<string>} targets 绝对路径列表
+ */
+ipcMain.handle("files:stat", (_event, targets) => {
+  const out = {};
+  if (!Array.isArray(targets)) return out;
+  for (const target of targets.slice(0, 200)) {
+    const text = String(target || "");
+    if (!text) continue;
+    try {
+      const stat = fs.statSync(text);
+      out[text] = { exists: true, isDir: stat.isDirectory() };
+    } catch (err) {
+      // 取不到就算不存在（网络盘没连、文件被删都是这个结果），不需要逐条报错
+      out[text] = { exists: false, isDir: /[\\/]$/.test(text) };
+    }
+  }
+  return out;
+});
+
+/**
+ * 只接受绝对路径：渲染进程传进来的都是识别出来的本机路径
+ * @param {string} value 待检查的路径
+ */
+function absoluteTarget(value) {
+  const text = String(value || "");
+  if (!text) return "";
+  return path.isAbsolute(text) ? text : "";
+}
+
+ipcMain.handle("app:open-path", async (_event, value) => {
+  const target = absoluteTarget(value);
+  if (!target) return { ok: false, error: "路径无效" };
+  if (process.env.TODO_TEST_NO_SHELL === "1") {
+    log("open path (test):", target);
+    return { ok: true };
+  }
+  const error = await shell.openPath(target);
+  if (error) {
+    log("open path failed:", target, error);
+    return { ok: false, error: "文件可能被移动或删除" };
+  }
+  return { ok: true };
+});
+
+ipcMain.handle("app:show-in-folder", async (_event, value) => {
+  const target = absoluteTarget(value);
+  if (!target) return { ok: false, error: "路径无效" };
+  if (process.env.TODO_TEST_NO_SHELL === "1") {
+    log("show in folder (test):", target);
+    return { ok: true };
+  }
+  try {
+    const stat = fs.statSync(target);
+    if (stat.isDirectory()) {
+      const error = await shell.openPath(target);
+      return error ? { ok: false, error: "文件夹打不开" } : { ok: true };
+    }
+    shell.showItemInFolder(target);
+    return { ok: true };
+  } catch (err) {
+    log("show in folder failed:", target, err.message);
+    return { ok: false, error: "文件可能被移动或删除" };
+  }
+});
+
+
 ipcMain.handle("theme:pick-image", async (event) => {
   const win = windowOf(event);
   const result = await dialog.showOpenDialog(win || mainWindow, {
@@ -1921,6 +2018,21 @@ ipcMain.handle("app:open-external", (_event, url) => {
     return;
   }
   shell.openExternal(text).catch((err) => log("open external failed:", err.message));
+});
+
+/**
+ * 把文字放进剪贴板（“复制完整路径”用），页面里的 navigator.clipboard
+ * 在 file:// 下不一定可用，统一走主进程
+ * @param {string} value 要复制的文字
+ */
+ipcMain.handle("clipboard:write", (_event, value) => {
+  try {
+    clipboard.writeText(String(value || ""));
+    return true;
+  } catch (err) {
+    log("clipboard write failed:", err.message);
+    return false;
+  }
 });
 
 ipcMain.handle("app:info", () => ({

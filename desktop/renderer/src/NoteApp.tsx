@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import type { ClipboardEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type {
+  ClipboardEvent,
+  DragEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from "react";
 import { invoke, notifyReady } from "./api";
 import { dayOf, dueInfo, fmtStamp, nextMonday, offsetDay } from "./dates";
+import { FILE_TOKEN_SRC, fileBadge, fileInfo, fileKind, findFileRefs, isPathToken, pathToken } from "./noteFiles";
+import type { FileRef, FileStat, FileStats } from "./noteFiles";
 import type { Item, State } from "./types";
 import "./note.css";
 
@@ -27,6 +36,8 @@ function assetUrl(token: string) {
 }
 
 const IMAGE_RE = /!\[[^\]]*\]\(([^)]+)\)/g;
+/** 判断 File 名是不是图片（复制图片文件时 File.type 有时是空的） */
+const IMAGE_FILE_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
 function imageTokens(text: string): string[] {
   const found: string[] = [];
@@ -57,6 +68,113 @@ function shortenLink(url: string, limit = 48): string {
   const tail = url.slice(-Math.floor(limit * 0.25));
   return `${head}…${tail}`;
 }
+
+const URL_RE = /https?:\/\/[^\s<>"']+/g;
+const URL_TAIL = /[.,;:!?)\]}'"，。；：！？）】」』]+$/;
+
+/** 预览 / 编辑框里能点的东西：网址或本地文件路径 */
+type LinkToken = {
+  kind: "url" | "file";
+  /** 在整篇正文里的起止下标 */
+  start: number;
+  end: number;
+  /** 网址或文件路径 */
+  value: string;
+  /** 正文里的原始片段（带引号的路径含引号） */
+  token: string;
+  quoted: boolean;
+};
+
+type LinkHit = LinkToken & { left: number; top: number; width: number; height: number };
+
+/** 文件胶囊要用的回调 */
+type FileActions = {
+  open: (event: ReactMouseEvent, ref: FileRef) => void;
+  menu: (event: ReactMouseEvent, ref: FileRef) => void;
+};
+
+/** 文件路径的匹配片段来自 noteFiles，预览渲染时直接拼进行内正则 */
+
+/**
+ * 正文里的网址 + 本地文件路径，按位置排好；重叠时网址优先
+ * @param text 正文或其中一段
+ * @param base 这段文字在整篇正文里的起始下标
+ */
+function linkTokens(text: string, base = 0): LinkToken[] {
+  const tokens: LinkToken[] = [];
+  URL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = URL_RE.exec(text)) !== null) {
+    const raw = match[0];
+    const clean = raw.replace(URL_TAIL, "");
+    if (!clean) continue;
+    tokens.push({
+      kind: "url",
+      start: base + match.index,
+      end: base + match.index + clean.length,
+      value: clean,
+      token: clean,
+      quoted: false,
+    });
+  }
+  for (const ref of findFileRefs(text, base)) {
+    tokens.push({
+      kind: "file",
+      start: ref.start,
+      end: ref.end,
+      value: ref.path,
+      token: ref.token,
+      quoted: ref.quoted,
+    });
+  }
+  tokens.sort((left, right) => left.start - right.start || right.end - left.end);
+  const out: LinkToken[] = [];
+  let lastEnd = -1;
+  for (const token of tokens) {
+    if (token.start < lastEnd) continue;
+    out.push(token);
+    lastEnd = token.end;
+  }
+  return out;
+}
+
+/**
+ * 预览态里一个可点的文件胶囊
+ * @param ref 路径在正文里的位置
+ * @param stat 存在性；不知道时传 undefined
+ * @param onOpen 单击打开
+ * @param onMenu 右键菜单
+ */
+function FileChip({
+  ref,
+  stat,
+  onOpen,
+  onMenu,
+}: {
+  ref: FileRef;
+  stat?: FileStat;
+  onOpen: FileActions["open"];
+  onMenu: FileActions["menu"];
+}) {
+  const info = fileInfo(ref.path);
+  const missing = Boolean(stat && !stat.exists);
+  const title = missing
+    ? `找不到：${ref.path}\n右键可以重新定位`
+    : `${ref.path}\n单击打开 · 右键更多`;
+  return (
+    <span
+      className={`fchip${missing ? " bad" : ""}`}
+      title={title}
+      onClick={(event) => onOpen(event, ref)}
+      onContextMenu={(event) => onMenu(event, ref)}
+    >
+      <span className={`ftype ${fileKind(ref.path)}`}>{fileBadge(ref.path)}</span>
+      <span className="fname">{info.name}</span>
+      <span className="fpath">{info.dir}</span>
+    </span>
+  );
+}
+
 
 /**
  * 算出编辑框里每处搜索命中在屏幕上的矩形，用于在 textarea 上盖一层高亮
@@ -135,12 +253,13 @@ function measureFindRects(
 }
 
 /**
- * 算出编辑框里每条链接在屏幕上的矩形，用于盖一层可点击区域（文字还是原生 textarea）
+ * 算出编辑框里每条链接（网址 / 文件路径）在屏幕上的矩形，
+ * 用于盖一层可点击区域（文字还是原生 textarea）
  * @param area 编辑框
  * @param text 当前正文
  */
-function measureLinkRects(area: HTMLTextAreaElement, text: string) {
-  const out: Array<{ url: string; left: number; top: number; width: number; height: number }> = [];
+function measureLinkRects(area: HTMLTextAreaElement, text: string): LinkHit[] {
+  const out: LinkHit[] = [];
   const style = getComputedStyle(area);
   const padLeft = parseFloat(style.paddingLeft) || 0;
   const padRight = parseFloat(style.paddingRight) || 0;
@@ -166,27 +285,21 @@ function measureLinkRects(area: HTMLTextAreaElement, text: string) {
   mirrorStyle.padding = "0";
   mirrorStyle.border = "0";
 
-  const pattern = /https?:\/\/[^\s<>"']+/g;
-  const spans: Array<{ url: string; span: HTMLSpanElement }> = [];
+  const tokens = linkTokens(text);
+  if (!tokens.length) return out;
+  const spans: Array<{ token: LinkToken; span: HTMLSpanElement }> = [];
   let last = 0;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > last) {
-      mirror.appendChild(document.createTextNode(text.slice(last, match.index)));
+  for (const token of tokens) {
+    if (token.start > last) {
+      mirror.appendChild(document.createTextNode(text.slice(last, token.start)));
     }
-    const raw = match[0];
-    const clean = raw.replace(/[.,;:!?)\]}'"，。；：！？）】」』]+$/, "");
     const span = document.createElement("span");
     // 镜子里的文字必须和编辑框完全一致，宽度才对得上
-    span.textContent = clean;
+    span.textContent = text.slice(token.start, token.end);
     mirror.appendChild(span);
-    if (clean.length < raw.length) {
-      mirror.appendChild(document.createTextNode(raw.slice(clean.length)));
-    }
-    spans.push({ url: clean, span });
-    last = match.index + raw.length;
+    spans.push({ token, span });
+    last = token.end;
   }
-  if (!spans.length) return out;
   if (last < text.length) {
     mirror.appendChild(document.createTextNode(text.slice(last)));
   }
@@ -194,10 +307,14 @@ function measureLinkRects(area: HTMLTextAreaElement, text: string) {
   document.body.appendChild(mirror);
   const base = mirror.getBoundingClientRect();
   for (const item of spans) {
-    if (!item.url) continue;
     for (const rect of Array.from(item.span.getClientRects())) {
       out.push({
-        url: item.url,
+        kind: item.token.kind,
+        start: item.token.start,
+        end: item.token.end,
+        value: item.token.value,
+        token: item.token.token,
+        quoted: item.token.quoted,
         left: rect.left - base.left + padLeft,
         top: rect.top - base.top + padTop - area.scrollTop,
         width: rect.width,
@@ -293,9 +410,26 @@ function markedNodes(text: string, mark?: MarkContext): ReactNode[] {
   return out;
 }
 
-function inlineNodes(text: string, mark?: MarkContext): ReactNode[] {
+/**
+ * 一行文字里的图片 / 加粗 / 代码 / 网址 / 文件路径
+ * @param text 行文字（标题、列表项等内容）
+ * @param mark 搜索高亮上下文
+ * @param fileStats 文件是否存在，用来决定胶囊是否变灰
+ * @param base 这行文字在整篇正文里的起始下标
+ * @param actions 文件胶囊的单击 / 右键回调
+ */
+function inlineNodes(
+  text: string,
+  mark?: MarkContext,
+  fileStats?: FileStats,
+  base = 0,
+  actions?: FileActions
+): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(!\[[^\]]*\]\(([^)]+)\))|(\*\*([^*]+)\*\*)|(`([^`]+)`)|((?:https?:\/\/)[^\s]+)/g;
+  const pattern = new RegExp(
+    `(!\\[[^\\]]*\\]\\(([^)]+)\\))|(\\*\\*([^*]+)\\*\\*)|(\`([^\`]+)\`)|((?:https?:\\/\\/)[^\\s]+)|(${FILE_TOKEN_SRC})`,
+    "g"
+  );
   let last = 0;
   let index = 0;
   let match: RegExpExecArray | null;
@@ -335,6 +469,24 @@ function inlineNodes(text: string, mark?: MarkContext): ReactNode[] {
           {shortenLink(url)}
         </a>
       );
+    } else if (match[8]) {
+      const raw = match[8];
+      const quoted = raw.length > 1 && raw.startsWith('"') && raw.endsWith('"');
+      const path = quoted ? raw.slice(1, -1) : raw;
+      if (!actions || !isPathToken(path)) {
+        nodes.push(...markedNodes(raw, mark));
+      } else {
+        const start = base + match.index;
+        nodes.push(
+          <FileChip
+            key={key}
+            ref={{ start, end: start + raw.length, path, token: raw, quoted }}
+            stat={fileStats?.[path]}
+            onOpen={actions.open}
+            onMenu={actions.menu}
+          />
+        );
+      }
     }
     last = pattern.lastIndex;
   }
@@ -342,13 +494,27 @@ function inlineNodes(text: string, mark?: MarkContext): ReactNode[] {
   return nodes;
 }
 
-function renderMarkdown(text: string, mark?: MarkContext): ReactNode {
+/**
+ * 把便签正文渲染成预览：标题 / 列表 / 引用 / 代码块，
+ * 行内再交给 inlineNodes 处理图片、网址和文件路径
+ * @param text 正文
+ * @param mark 搜索高亮上下文
+ * @param fileStats 文件存在性
+ * @param actions 文件胶囊的回调
+ */
+function renderMarkdown(
+  text: string,
+  mark?: MarkContext,
+  fileStats?: FileStats,
+  actions?: FileActions
+): ReactNode {
   const lines = text.split(/\r?\n/);
   const nodes: ReactNode[] = [];
   let codeLines: string[] = [];
   let inCode = false;
   let listItems: ReactNode[] = [];
   let key = 0;
+  let offset = 0;
 
   const flushList = () => {
     if (!listItems.length) return;
@@ -357,6 +523,8 @@ function renderMarkdown(text: string, mark?: MarkContext): ReactNode {
   };
 
   for (const line of lines) {
+    const lineBase = offset;
+    offset += line.length + 1;
     if (line.trim().startsWith("```")) {
       flushList();
       if (inCode) {
@@ -378,7 +546,8 @@ function renderMarkdown(text: string, mark?: MarkContext): ReactNode {
     if (heading) {
       flushList();
       const level = heading[1].length;
-      const content = inlineNodes(heading[2], mark);
+      const contentBase = lineBase + line.indexOf(heading[2], heading[1].length);
+      const content = inlineNodes(heading[2], mark, fileStats, contentBase, actions);
       const id = `h-${key++}`;
       if (level === 1) nodes.push(<h1 key={id}>{content}</h1>);
       else if (level === 2) nodes.push(<h2 key={id}>{content}</h2>);
@@ -387,17 +556,21 @@ function renderMarkdown(text: string, mark?: MarkContext): ReactNode {
     }
     const bullet = /^\s*([-*+]|\d+\.)\s+(.*)$/.exec(line);
     if (bullet) {
-      listItems.push(<li key={`li-${key++}`}>{inlineNodes(bullet[2], mark)}</li>);
+      const contentBase = lineBase + line.indexOf(bullet[2], bullet[1].length);
+      listItems.push(<li key={`li-${key++}`}>{inlineNodes(bullet[2], mark, fileStats, contentBase, actions)}</li>);
       continue;
     }
     const quote = /^>\s?(.*)$/.exec(line);
     if (quote) {
       flushList();
-      nodes.push(<blockquote key={`q-${key++}`}>{inlineNodes(quote[1], mark)}</blockquote>);
+      const contentBase = lineBase + line.indexOf(quote[1], 1);
+      nodes.push(
+        <blockquote key={`q-${key++}`}>{inlineNodes(quote[1], mark, fileStats, contentBase, actions)}</blockquote>
+      );
       continue;
     }
     flushList();
-    nodes.push(<p key={`p-${key++}`}>{inlineNodes(line, mark)}</p>);
+    nodes.push(<p key={`p-${key++}`}>{inlineNodes(line, mark, fileStats, lineBase, actions)}</p>);
   }
   if (inCode) nodes.push(<pre key={`code-${key++}`}>{codeLines.join("\n")}</pre>);
   flushList();
@@ -423,8 +596,13 @@ export default function NoteApp() {
   const [findTick, setFindTick] = useState(0);
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const previewBoxRef = useRef<HTMLDivElement | null>(null);
-  const [linkRects, setLinkRects] = useState<Array<{ url: string; left: number; top: number; width: number; height: number }>>([]);
+  const [linkRects, setLinkRects] = useState<LinkHit[]>([]);
   const [findRects, setFindRects] = useState<Array<{ left: number; top: number; width: number; height: number; current: boolean }>>([]);
+  const [fileStats, setFileStats] = useState<FileStats>({});
+  const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; ref: FileRef; stat?: FileStat } | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const addBtnRef = useRef<HTMLButtonElement | null>(null);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const textRef = useRef("");
   const pinnedRef = useRef(false);
@@ -667,6 +845,174 @@ export default function NoteApp() {
   }
 
   /**
+   * 插入文件路径：编辑态插在光标处，预览态追加；
+   * 每个路径单独占一行，带空格的路径自动加英文引号
+   * @param paths 绝对路径列表
+   */
+  function insertPaths(paths: string[]) {
+    const tokens = paths.map(pathToken).filter(Boolean);
+    if (!tokens.length) return;
+    const block = tokens.join("\n");
+    const area = areaRef.current;
+    if (editing && area) {
+      const start = area.selectionStart;
+      const end = area.selectionEnd;
+      const before = text.slice(0, start);
+      const after = text.slice(end);
+      const lead = before && !before.endsWith("\n") ? "\n" : "";
+      const tail = after && !after.startsWith("\n") ? "\n" : "";
+      const next = `${before}${lead}${block}${tail}${after}`;
+      const caret = start + lead.length + block.length;
+      changeText(next);
+      window.requestAnimationFrame(() => {
+        const el = areaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(caret, caret);
+      });
+      return;
+    }
+    const next = `${text}${text && !text.endsWith("\n") ? "\n" : ""}${block}\n`;
+    changeText(next);
+  }
+
+  /** 打开「＋文件」小菜单，贴在按钮下方 */
+  function openAddMenu() {
+    const rect = addBtnRef.current?.getBoundingClientRect();
+    const width = 244;
+    const height = 168;
+    const right = rect ? rect.right - width : window.innerWidth - width - 8;
+    const x = Math.min(Math.max(8, right), window.innerWidth - width - 8);
+    const y = rect ? Math.min(rect.bottom + 6, window.innerHeight - height - 8) : 80;
+    setAddMenu({ x, y });
+  }
+
+  async function pickFiles() {
+    setAddMenu(null);
+    const paths = await window.todoApi?.pickNoteFile();
+    if (paths?.length) insertPaths(paths);
+  }
+
+  async function pickFolder() {
+    setAddMenu(null);
+    const dir = await window.todoApi?.pickNoteFolder();
+    if (dir) insertPaths([dir]);
+  }
+
+  /**
+   * 用默认程序打开文件；文件没了就弹右键菜单让人重新定位
+   * @param ref 正文里的路径
+   * @param point 点击位置（菜单弹在这里）
+   */
+  async function openFileRef(ref: FileRef, point?: { x: number; y: number }) {
+    const stat = fileStats[ref.path];
+    if (stat && !stat.exists) {
+      setCtxMenu({
+        x: point?.x ?? window.innerWidth / 2,
+        y: point?.y ?? window.innerHeight / 2,
+        ref,
+        stat,
+      });
+      return;
+    }
+    const result = await window.todoApi?.openPath(ref.path);
+    if (result && result.ok) {
+      setError("");
+      return;
+    }
+    setError(`打不开「${fileInfo(ref.path).name}」${result?.error ? `：${result.error}` : ""}`);
+    setFileStats((prev) => ({
+      ...prev,
+      [ref.path]: { exists: false, isDir: fileInfo(ref.path).isDir },
+    }));
+  }
+
+  function onFileClick(event: ReactMouseEvent, ref: FileRef) {
+    event.stopPropagation();
+    void openFileRef(ref, { x: event.clientX, y: event.clientY });
+  }
+
+  function onFileMenu(event: ReactMouseEvent, ref: FileRef) {
+    event.preventDefault();
+    event.stopPropagation();
+    setAddMenu(null);
+    setCtxMenu({ x: event.clientX, y: event.clientY, ref, stat: fileStats[ref.path] });
+  }
+
+  async function showInFolder(ref: FileRef) {
+    setCtxMenu(null);
+    const result = await window.todoApi?.showInFolder(ref.path);
+    if (result && !result.ok) {
+      setError(`打不开所在文件夹${result.error ? `：${result.error}` : ""}`);
+    }
+  }
+
+  async function copyFilePath(ref: FileRef) {
+    setCtxMenu(null);
+    try {
+      const ok = await window.todoApi?.copyText(ref.path);
+      setStatus(ok === false ? "复制失败" : "已复制路径");
+    } catch (err) {
+      setStatus("复制失败");
+    }
+  }
+
+  /**
+   * 文件被挪走了：重新选一个，正文里的旧路径原地换掉
+   * @param ref 正文里的旧路径
+   */
+  async function relinkFile(ref: FileRef) {
+    setCtxMenu(null);
+    const paths = await window.todoApi?.pickNoteFile();
+    const fresh = paths?.[0];
+    if (!fresh) return;
+    const token = ref.quoted ? `"${fresh}"` : pathToken(fresh);
+    changeText(text.slice(0, ref.start) + token + text.slice(ref.end));
+  }
+
+  /** 只把这段路径从正文里删掉，其余文字保持原样 */
+  function removeFileRef(ref: FileRef) {
+    setCtxMenu(null);
+    let next = text.slice(0, ref.start) + text.slice(ref.end);
+    next = next.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+    changeText(next);
+  }
+
+  /**
+   * 剪贴板 / 拖拽里的文件对象 → 本机绝对路径
+   * （Electron 只给 File，路径要问主进程的 webUtils）
+   * @param files 文件列表
+   */
+  function pathsFromFiles(files: FileList | File[]): string[] {
+    const paths: string[] = [];
+    for (const file of Array.from(files)) {
+      const target = window.todoApi?.getFilePath(file) || "";
+      if (target) paths.push(target);
+    }
+    return paths;
+  }
+
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    const paths = pathsFromFiles(event.dataTransfer?.files || []);
+    setDropping(false);
+    if (!paths.length) return;
+    event.preventDefault();
+    insertPaths(paths);
+  }
+
+  function onDragOver(event: DragEvent<HTMLDivElement>) {
+    if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
+    event.preventDefault();
+    setDropping(true);
+  }
+
+  function onDragLeave(event: DragEvent<HTMLDivElement>) {
+    const next = event.relatedTarget as Node | null;
+    if (next && event.currentTarget.contains(next)) return;
+    setDropping(false);
+  }
+
+  /**
    * 判断这次粘贴是不是图片：剪贴板里的位图、复制的图片文件、或者图片文件的路径文本
    *
    * @param data 粘贴事件里的剪贴板数据
@@ -679,11 +1025,14 @@ export default function NoteApp() {
       (item) => item.kind === "file" && item.type.startsWith("image/")
     );
     if (hasImageMime) return true;
-    // 资源管理器里复制文件时，有的情况只给出 Files
-    if (Array.from(data.types || []).includes("Files")) return true;
+    // 复制的是图片文件：File 的 type 有时是空的，按扩展名判断；
+    // 混着别的文件就不当图片，统一按文件路径插入
+    const files = Array.from(data.files || []);
+    const images = files.filter((file) => IMAGE_FILE_RE.test(file.name));
+    if (images.length && images.length === files.length) return true;
     // 复制图片文件后只剩一段路径文本，交给主进程去截图/拷文件
     const text = (data.getData("text/plain") || "").trim();
-    return !/[\r\n]/.test(text) && /\.(png|jpe?g|gif|webp|bmp)$/i.test(text);
+    return !/[\r\n]/.test(text) && IMAGE_FILE_RE.test(text);
   }
 
   /**
@@ -699,19 +1048,34 @@ export default function NoteApp() {
   }
 
   async function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
-    if (!clipboardHasImage(event.clipboardData)) return;
-    event.preventDefault();
-    await pasteClipboardImage();
+    const data = event.clipboardData;
+    if (clipboardHasImage(data)) {
+      event.preventDefault();
+      await pasteClipboardImage();
+      return;
+    }
+    // 资源管理器里复制的文件（Excel / PDF / 图纸…）直接插它们的路径
+    const paths = pathsFromFiles(data?.files || []);
+    if (paths.length) {
+      event.preventDefault();
+      insertPaths(paths);
+    }
   }
 
-  // 预览态也能直接粘截图：窗口上兜一次 paste，只有剪贴板是图片时才接管
+  // 预览态也能直接粘截图 / 文件：窗口上兜一次 paste
   useEffect(() => {
     if (editing) return;
     const onWindowPaste = (event: Event) => {
       const data = (event as Event & { clipboardData?: DataTransfer | null }).clipboardData;
-      if (!clipboardHasImage(data ?? null)) return;
+      if (clipboardHasImage(data ?? null)) {
+        event.preventDefault();
+        void pasteClipboardImage();
+        return;
+      }
+      const paths = pathsFromFiles(data?.files || []);
+      if (!paths.length) return;
       event.preventDefault();
-      void pasteClipboardImage();
+      insertPaths(paths);
     };
     window.addEventListener("paste", onWindowPaste);
     return () => window.removeEventListener("paste", onWindowPaste);
@@ -780,6 +1144,56 @@ export default function NoteApp() {
       observer.disconnect();
     };
   }, [editing, text, noteId]);
+
+  // 便签里的文件路径：正文变化或窗口重新获得焦点时查一遍还在不在
+  useEffect(() => {
+    const paths = Array.from(
+      new Set(linkTokens(text).filter((token) => token.kind === "file").map((token) => token.value))
+    );
+    if (!paths.length) {
+      setFileStats({});
+      return;
+    }
+    let alive = true;
+    const refresh = async () => {
+      try {
+        const stats = await window.todoApi?.statFiles(paths);
+        if (alive && stats) setFileStats(stats);
+      } catch (err) {
+        // 查询失败按「未知」处理：胶囊保持正常颜色，点开时再报错
+        return;
+      }
+    };
+    const timer = window.setTimeout(refresh, 350);
+    window.addEventListener("focus", refresh);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [text, noteId]);
+
+  // 点别处 / 按 Esc 收起「＋文件」和文件右键菜单
+  useEffect(() => {
+    if (!addMenu && !ctxMenu) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest(".note-menu")) return;
+      setAddMenu(null);
+      setCtxMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setAddMenu(null);
+      setCtxMenu(null);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [addMenu, ctxMenu]);
 
   async function toggleMode() {
     if (editing) {
@@ -895,9 +1309,42 @@ export default function NoteApp() {
   const markContext: MarkContext | undefined = findOpen && !editing && findKeyword && findIndex >= 0
     ? { query: findKeyword, current: findIndex, counter: { value: 0 } }
     : undefined;
+  const fileRefs = linkTokens(text).filter((token) => token.kind === "file");
+  const filePaths = Array.from(new Set(fileRefs.map((ref) => ref.value)));
+  const missingFiles = filePaths.filter((path) => {
+    const stat = fileStats[path];
+    return Boolean(stat && !stat.exists);
+  }).length;
+  const fileActions: FileActions = { open: onFileClick, menu: onFileMenu };
+  const refOf = (rect: LinkHit): FileRef => ({
+    start: rect.start,
+    end: rect.end,
+    path: rect.value,
+    token: rect.token,
+    quoted: rect.quoted,
+  });
+
+  /**
+   * 小菜单贴边时往回收，别跑出窗口
+   * @param x 想要的横坐标
+   * @param y 想要的纵坐标
+   * @param width 菜单宽
+   * @param height 菜单高
+   */
+  function menuPosition(x: number, y: number, width: number, height: number) {
+    return {
+      left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+      top: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
+    };
+  }
 
   return (
-    <div className="note-frame">
+    <div
+      className={`note-frame${dropping ? " dropping" : ""}`}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <div className="note-head drag">
         <span className="note-title" title={title}>{title || "便签"}</span>
         <button
@@ -909,6 +1356,14 @@ export default function NoteApp() {
         </button>
         <button className="note-btn no-drag" title="插入图片" onClick={pickImage}>
           ＋图
+        </button>
+        <button
+          ref={addBtnRef}
+          className="note-btn no-drag"
+          title="插入文件（也可以 Ctrl+V 粘贴文件或路径）"
+          onClick={openAddMenu}
+        >
+          ＋文件
         </button>
         <button className="note-btn no-drag" onClick={toggleMode}>
           {editing ? "预览" : "编辑"}
@@ -1034,16 +1489,29 @@ export default function NoteApp() {
                 <div className="note-link-layer">
                   {linkRects.map((rect, index) => (
                     <button
-                      key={`${rect.url}-${index}`}
-                      className="note-link-hit"
-                      title={`${rect.url}（点击打开）`}
+                      key={`${rect.value}-${index}`}
+                      className={`note-link-hit${rect.kind === "file" ? " file" : ""}`}
+                      title={
+                        rect.kind === "file"
+                          ? `${rect.value}（单击打开，右键更多）`
+                          : `${rect.value}（点击打开）`
+                      }
                       style={{
                         left: rect.left,
                         top: rect.top,
                         width: rect.width,
                         height: rect.height,
                       }}
-                      onClick={() => openLink(rect.url)}
+                      onClick={(event) => {
+                        if (rect.kind !== "file") {
+                          openLink(rect.value);
+                          return;
+                        }
+                        onFileClick(event, refOf(rect));
+                      }}
+                      onContextMenu={(event) => {
+                        if (rect.kind === "file") onFileMenu(event, refOf(rect));
+                      }}
                     />
                   ))}
                 </div>
@@ -1067,15 +1535,84 @@ export default function NoteApp() {
           </div>
         ) : (
           <div className="note-preview" ref={previewBoxRef}>
-            {renderMarkdown(text, markContext)}
+            {renderMarkdown(text, markContext, fileStats, fileActions)}
           </div>
         )}
       </div>
       <div className="note-foot">
         <span>{editing ? "Markdown · 双击任务可再次打开" : "预览"}</span>
-        <span className="note-status">{status}</span>
+        <span className="note-foot-right">
+          {filePaths.length ? (
+            <span className={`note-file-status${missingFiles ? " bad" : ""}`}>
+              {missingFiles
+                ? `${filePaths.length} 个文件，${missingFiles} 个找不到`
+                : `文件 ${filePaths.length} 个 · 单击打开`}
+            </span>
+          ) : null}
+          <span className="note-status">{status}</span>
+        </span>
       </div>
       {error ? <div className="note-error">{error}</div> : null}
+      {addMenu ? (
+        <div
+          className="note-menu file-add-menu no-drag"
+          style={menuPosition(addMenu.x, addMenu.y, 244, 168)}
+        >
+          <button className="note-menu-item" onClick={() => void pickFiles()}>
+            <span className="note-menu-ico">📄</span>选择文件…
+            <span className="note-menu-key">可多选</span>
+          </button>
+          <button className="note-menu-item" onClick={() => void pickFolder()}>
+            <span className="note-menu-ico">📁</span>选择文件夹…
+          </button>
+          <div className="note-menu-sep" />
+          <div className="note-menu-note">
+            也可以 Ctrl+V 粘贴文件或路径，或把文件直接拖进便签
+          </div>
+        </div>
+      ) : null}
+      {ctxMenu ? (
+        <div
+          className="note-menu file-ctx-menu no-drag"
+          style={menuPosition(ctxMenu.x, ctxMenu.y, 200, 176)}
+        >
+          <button
+            className="note-menu-item hot"
+            disabled={Boolean(ctxMenu.stat && !ctxMenu.stat.exists)}
+            title={ctxMenu.stat && !ctxMenu.stat.exists ? "文件不在了，先重新定位" : ""}
+            onClick={() => {
+              const ref = ctxMenu.ref;
+              setCtxMenu(null);
+              void openFileRef(ref);
+            }}
+          >
+            <span className="note-menu-ico">{fileInfo(ctxMenu.ref.path).isDir ? "📁" : "📄"}</span>
+            {fileInfo(ctxMenu.ref.path).isDir ? "打开文件夹" : "打开文件"}
+            <span className="note-menu-key">Enter</span>
+          </button>
+          {fileInfo(ctxMenu.ref.path).isDir ? null : (
+            <button
+              className="note-menu-item"
+              onClick={() => void showInFolder(ctxMenu.ref)}
+            >
+              打开所在文件夹
+            </button>
+          )}
+          <button className="note-menu-item" onClick={() => void copyFilePath(ctxMenu.ref)}>
+            复制完整路径
+          </button>
+          <button className="note-menu-item" onClick={() => void relinkFile(ctxMenu.ref)}>
+            重新定位…
+          </button>
+          <div className="note-menu-sep" />
+          <button
+            className="note-menu-item danger"
+            onClick={() => removeFileRef(ctxMenu.ref)}
+          >
+            移除链接
+          </button>
+        </div>
+      ) : null}
       {dueOpen ? (
         <>
           <div className="note-due-mask" onClick={() => setDueOpen(false)} />

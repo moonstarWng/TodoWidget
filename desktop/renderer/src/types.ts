@@ -122,6 +122,12 @@ declare global {
       openGantt: () => Promise<void>;
       openNote: (itemId: string) => Promise<void>;
       pickNoteImage: () => Promise<string>;
+      pickNoteFile: () => Promise<string[]>;
+      pickNoteFolder: () => Promise<string>;
+      statFiles: (paths: string[]) => Promise<Record<string, { exists: boolean; isDir: boolean }>>;
+      openPath: (target: string) => Promise<{ ok: boolean; error?: string }>;
+      showInFolder: (target: string) => Promise<{ ok: boolean; error?: string }>;
+      getFilePath: (file: File) => string;
       viewImage: (relPath: string) => Promise<void>;
       pasteNoteImage: () => Promise<string>;
       pickThemeImage: () => Promise<string>;
@@ -130,6 +136,7 @@ declare global {
       closeWindow: () => Promise<void>;
       onStateChanged: (callback: (state: State) => void) => void;
       openExternal: (url: string) => Promise<void>;
+      copyText: (text: string) => Promise<boolean>;
       getAppInfo: () => Promise<{ packaged: boolean; version: string }>;
       getAutostart: () => Promise<boolean>;
       setAutostart: (value: boolean) => Promise<boolean>;

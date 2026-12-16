@@ -448,3 +448,174 @@
   font-size: 12px;
   color: #857a5f;
 }
+
+/* ============ 文件路径 ============ */
+/* 预览态：文件胶囊（类型徽标 + 文件名 + 灰色路径） */
+.fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 23px;
+  max-width: 100%;
+  padding: 0 8px 0 3px;
+  margin: 0 1px;
+  border-radius: 6px;
+  background: #fff9e8;
+  box-shadow: inset 0 0 0 1px #ddc78f;
+  vertical-align: -4px;
+  cursor: pointer;
+  user-select: none;
+}
+.fchip:hover {
+  background: #fff2cd;
+  box-shadow: inset 0 0 0 1px #c39a3f;
+}
+.fchip .ftype {
+  flex: none;
+  width: 27px;
+  height: 17px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 7.5px/1 Consolas, "Segoe UI", monospace;
+  letter-spacing: .2px;
+  color: #fff;
+}
+.ftype.xls { background: #2e7d4f; }
+.ftype.pdf { background: #b83b2e; }
+.ftype.doc { background: #2f5fa8; }
+.ftype.cad { background: #7a4ea8; }
+.ftype.zip { background: #8a6d2b; }
+.ftype.img { background: #2c7f8a; }
+.ftype.dir { background: #b3924d; }
+.ftype.file { background: #7d7466; }
+.fchip .fname {
+  font-size: 12px;
+  font-weight: 600;
+  color: #33302a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+.fchip .fpath {
+  font-size: 10px;
+  color: #a2957a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
+.fchip.bad {
+  background: #f6ece7;
+  box-shadow: inset 0 0 0 1px #d9b8ae;
+}
+.fchip.bad .fname {
+  color: #9a8b82;
+  text-decoration: line-through;
+}
+.fchip.bad .ftype { background: #b59a90; }
+
+/* 编辑态：路径和网址一样盖一层可点区域，文件路径用暖色区分 */
+.note-link-hit.file {
+  background: transparent;
+  box-shadow: inset 0 -1px 0 rgba(138, 109, 43, .62);
+}
+.note-link-hit.file:hover { background: rgba(138, 109, 43, .16); }
+
+/* 文件的两张小菜单（＋文件 / 右键） */
+.note-menu {
+  position: fixed;
+  z-index: 20;
+  padding: 6px;
+  border-radius: 9px;
+  border: 1px solid #c9b481;
+  background: #fff9e8;
+  color: #4a3f27;
+  box-shadow: 0 14px 34px rgba(60, 40, 10, .34), 0 2px 7px rgba(60, 40, 10, .18);
+}
+.file-add-menu { width: 244px; }
+.file-ctx-menu { width: 200px; }
+.note-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: #4a3f27;
+  text-align: left;
+}
+.note-menu-item:hover { background: rgba(195, 154, 63, .16); }
+.note-menu-item.hot,
+.note-menu-item.hot:hover { background: #c39a3f; color: #fff; }
+.note-menu-item.hot .note-menu-key { color: rgba(255, 255, 255, .72); }
+.note-menu-item.danger { color: #9c3a2e; }
+.note-menu-item.danger:hover { background: rgba(180, 60, 60, .12); }
+.note-menu-item:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.note-menu-item:disabled:hover { background: transparent; }
+.note-menu-item.hot:disabled,
+.note-menu-item.hot:disabled:hover { background: rgba(195, 154, 63, .45); }
+.note-menu-ico {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font-size: 11px;
+}
+.note-menu-key {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: #b3a582;
+}
+.note-menu-sep {
+  height: 1px;
+  margin: 5px 6px;
+  background: #ecdcae;
+}
+.note-menu-note {
+  padding: 2px 8px 4px;
+  font-size: 10px;
+  line-height: 1.6;
+  color: #a2957a;
+}
+
+/* 拖文件进便签时整张卡片的提示 */
+.note-frame.dropping::after {
+  content: "松手，把文件路径插进便签";
+  position: absolute;
+  inset: 3px;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  border: 2px dashed #c39a3f;
+  border-radius: 10px;
+  background: rgba(247, 235, 201, .78);
+  color: #7a5c1f;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.note-file-status {
+  color: #857a5f;
+}
+.note-file-status.bad {
+  color: #9c3a2e;
+  font-weight: 600;
+}
+.note-foot-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.note-foot-right .note-status {
+  margin-left: 0;
+}
+

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("todoApi", {
   invoke: (method, ...args) => ipcRenderer.invoke("rpc", method, ...args),
@@ -21,6 +21,18 @@ contextBridge.exposeInMainWorld("todoApi", {
   openGantt: () => ipcRenderer.invoke("window:open-gantt"),
   openNote: (itemId) => ipcRenderer.invoke("window:open-note", itemId),
   pickNoteImage: () => ipcRenderer.invoke("note:pick-image"),
+  pickNoteFile: () => ipcRenderer.invoke("note:pick-file"),
+  pickNoteFolder: () => ipcRenderer.invoke("note:pick-folder"),
+  statFiles: (paths) => ipcRenderer.invoke("files:stat", paths),
+  openPath: (target) => ipcRenderer.invoke("app:open-path", target),
+  showInFolder: (target) => ipcRenderer.invoke("app:show-in-folder", target),
+  getFilePath: (file) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch (err) {
+      return "";
+    }
+  },
   viewImage: (relPath) => ipcRenderer.invoke("note:view-image", relPath),
   pasteNoteImage: () => ipcRenderer.invoke("note:paste-image"),
   pickThemeImage: () => ipcRenderer.invoke("theme:pick-image"),
@@ -29,6 +41,7 @@ contextBridge.exposeInMainWorld("todoApi", {
   closeWindow: () => ipcRenderer.invoke("window:close"),
   onStateChanged: (callback) => ipcRenderer.on("state-changed", (_event, state) => callback(state)),
   openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
+  copyText: (text) => ipcRenderer.invoke("clipboard:write", text),
   getAppInfo: () => ipcRenderer.invoke("app:info"),
   getAutostart: () => ipcRenderer.invoke("app:autostart-get"),
   setAutostart: (value) => ipcRenderer.invoke("app:autostart-set", value),

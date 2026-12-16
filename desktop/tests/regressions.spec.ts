@@ -75,6 +75,37 @@ test("便签预览态单击图片放大", async () => {
   }
 });
 
+test("便签里的文件路径：预览成胶囊、缺失变灰、右键移除", async () => {
+  const h = await launchApp();
+  try {
+    const file = path.join(h.dir, "测试文件.txt");
+    fs.writeFileSync(file, "x");
+    const missing = path.join(h.dir, "不存在.pdf");
+
+    const note = await openNote(h, h.seed.noteText);
+    await note.locator(".note-btn", { hasText: "编辑" }).click();
+    await note.locator(".note-text").fill(`- 文件：${file}\n- 缺失：${missing}`);
+    await note.locator(".note-btn", { hasText: "预览" }).click();
+
+    await expect(note.locator(".fchip")).toHaveCount(2);
+    await expect(note.locator(".fchip.bad")).toHaveCount(1);
+    await expect(note.locator(".note-file-status")).toHaveText("2 个文件，1 个找不到");
+
+    // 缺失文件的「打开」是禁用的，移除后正文里不再有这条路径
+    await note.locator(".fchip.bad").click({ button: "right" });
+    await expect(note.locator(".file-ctx-menu")).toHaveCount(1);
+    await expect(note.locator(".file-ctx-menu .note-menu-item.hot")).toBeDisabled();
+    await note.locator(".file-ctx-menu .note-menu-item.danger").click();
+
+    await note.locator(".note-btn", { hasText: "编辑" }).click();
+    const value = await note.locator(".note-text").inputValue();
+    expect(value).not.toContain(missing);
+    expect(value).toContain(file);
+  } finally {
+    await closeApp(h);
+  }
+});
+
 test("隐藏到托盘再显示，界面内容还在", async () => {
   const h = await launchApp();
   try {

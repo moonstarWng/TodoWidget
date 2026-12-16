@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>待办清单 · Ctrl+F 搜索栏设计稿 v1</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --page-bg: #0b0c10;
+    --page-fg: #e6e8ee;
+    --page-dim: #8c93a3;
+  }
+  body {
+    min-height: 100vh;
+    padding: 32px 28px 64px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    font-size: 13px;
+    color: var(--page-fg);
+    background:
+      radial-gradient(1100px 520px at 12% -10%, rgba(91,156,255,.10), transparent 60%),
+      radial-gradient(900px 480px at 92% 4%, rgba(67,192,138,.07), transparent 60%),
+      var(--page-bg);
+  }
+  .page-head { max-width: 1460px; margin: 0 auto 26px; }
+  .page-head h1 { font-size: 20px; font-weight: 700; letter-spacing: .01em; }
+  .page-head h1 span { color: #5b9cff; }
+  .page-head p { margin-top: 8px; color: var(--page-dim); font-size: 12.5px; line-height: 1.7; }
+  .page-head kbd {
+    display: inline-block; min-width: 20px; padding: 1px 6px; margin: 0 2px;
+    border-radius: 4px; background: #1c1f27; border: 1px solid #333846;
+    box-shadow: inset 0 -1px 0 rgba(255,255,255,.06);
+    color: #cfd6e6; font: 11px/1.6 Consolas, monospace; text-align: center;
+  }
+  .deck {
+    max-width: 1460px; margin: 0 auto;
+    display: flex; flex-wrap: wrap; gap: 26px 30px; align-items: flex-start;
+  }
+  .card { width: 323px; }
+  .card.wide { width: 468px; }
+  .card-cap { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px 2px; }
+  .card-cap b { font-size: 12.5px; font-weight: 600; color: #d7dbe6; }
+  .card-cap span { font-size: 11px; color: #6b7283; }
+
+  /* ============ 窗口外壳（与线上一致：透明窗口 24px 留白 + 圆角卡片） ============ */
+  .win {
+    position: relative;
+    width: 100%;
+    padding: 24px;
+    border-radius: 0;
+  }
+  .frame {
+    --bg: #17181d; --bg-alt: #1e2027; --head: #131418; --border: #2b2e38;
+    --group-bg: #202330; --hover: #2c3242; --fg: #e8e9ee; --fg-dim: #8b8d99;
+    --fg-faint: #555863; --accent: #5b9cff; --done: #5c6070; --sel: #2d4c7d;
+    --tab-done: #43c08a;
+    --field-bg: #131418;
+    position: relative;
+    height: 473px;
+    display: flex; flex-direction: column;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: 0 6px 16px rgba(0,0,0,.45), 0 1px 5px rgba(0,0,0,.32);
+    overflow: hidden;
+  }
+  .card.wide .frame { height: 473px; }
+  .frame.light {
+    --bg: #f7f8fa; --bg-alt: #eceef2; --head: #ffffff; --border: #dcdfe6;
+    --group-bg: #eaeef7; --hover: #e2e8f5; --fg: #23252b; --fg-dim: #6c7181;
+    --fg-faint: #a2a8b4; --accent: #3b7cf6; --done: #a3a7b3; --sel: #cfe0ff;
+    --tab-done: #2fa572;
+    --field-bg: #ffffff;
+    box-shadow: 0 6px 16px rgba(20,30,60,.16), 0 1px 5px rgba(20,30,60,.10);
+  }
+  .skin-layer {
+    position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    background:
+      radial-gradient(120% 90% at 8% 0%, #7b5cff 0%, transparent 55%),
+      radial-gradient(120% 100% at 100% 22%, #ff7a59 0%, transparent 58%),
+      linear-gradient(160deg, #2a1b4d 0%, #0e1830 100%);
+  }
+  .skin-scrim {
+    position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    background: rgba(13,14,20,.52);
+    backdrop-filter: blur(16px) saturate(1.2);
+  }
+  .frame.skin-on { background: transparent; border-color: rgba(255,255,255,.22); }
+  .frame.skin-on .titlebar,
+  .frame.skin-on .tabs,
+  .frame.skin-on .rows,
+  .frame.skin-on .footer { background: transparent; }
+  .frame.skin-on .searchbar { background: rgba(10,12,18,.42); border-bottom-color: rgba(255,255,255,.14); }
+  .frame.skin-on .search-field { background: rgba(10,12,18,.46); border-color: rgba(255,255,255,.20); }
+  .titlebar, .searchbar, .progress, .tabs, .rows, .footer { position: relative; z-index: 1; }
+
+  /* ============ 顶栏 / 进度 / 页签 / 列表 / 底栏 ============ */
+  .titlebar {
+    flex: none; height: 40px; display: flex; align-items: center; gap: 6px;
+    padding: 0 6px 0 14px; background: var(--head); color: var(--fg);
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--accent); }
+  .title {
+    flex: 0 1 auto; min-width: 0; font-size: 15px; font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .chev-down { font-size: 10px; color: var(--fg-faint); }
+  .stat { font-size: 10.5px; color: var(--fg-dim); white-space: nowrap; }
+  .fold {
+    margin-left: auto; width: 28px; height: 28px; border-radius: 7px;
+    display: grid; place-items: center; font-size: 12px; color: var(--fg-dim);
+  }
+  .fold:hover { background: color-mix(in srgb, var(--head) 84%, var(--fg)); color: var(--fg); }
+
+  .progress { flex: none; height: 2px; background: var(--border); }
+  .progress i { display: block; height: 100%; width: 38%; background: var(--accent); }
+
+  .tabs {
+    flex: none; height: 36px; display: flex; align-items: flex-start; gap: 6px;
+    padding: 0 6px 0 10px; background: var(--bg);
+  }
+  .tab {
+    margin-top: 6px; height: 28px; padding: 0 12px; display: flex; align-items: center;
+    gap: 6px; border-radius: 8px 8px 0 0; font-size: 12px; font-weight: 600;
+    color: var(--fg-dim); background: none; border: 0;
+  }
+  .tab b { font-size: 11px; font-weight: 400; color: var(--fg-faint); }
+  .tab.active { color: var(--accent); background: color-mix(in srgb, var(--bg) 79%, var(--accent)); }
+  .tab.active b { color: color-mix(in srgb, var(--accent) 70%, var(--bg)); }
+  .tab-spacer { flex: 1; }
+  .switch {
+    margin-top: 6px; width: 24px; height: 24px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 14px; color: var(--fg-faint);
+    background: none; border: 0;
+  }
+  .switch:hover { color: var(--fg); background: color-mix(in srgb, var(--bg) 76%, var(--fg)); }
+
+  .rows {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    padding: 6px 6px 0 3px; background: var(--bg);
+  }
+  .rows::-webkit-scrollbar { width: 6px; }
+  .rows::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--bg) 70%, var(--fg)); border-radius: 999px; }
+
+  .row {
+    min-height: 28px; display: flex; align-items: center; gap: 6px;
+    padding: 2px 6px 2px 4px; border-radius: 6px; font-size: 13px; line-height: 1.4;
+  }
+  .row.group { background: var(--group-bg); font-weight: 600; }
+  .row:hover { background: var(--hover); }
+  .row.done { color: var(--done); }
+  .row.done .text { text-decoration: line-through; }
+  .text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chev {
+    width: 16px; height: 16px; flex: none; position: relative;
+  }
+  .chev::before {
+    content: ""; position: absolute; left: 5px; top: 4px; width: 0; height: 0;
+    border-left: 5px solid var(--fg-faint);
+    border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+    transform: rotate(90deg); transform-origin: 2px 4px;
+  }
+  .box {
+    width: 16px; height: 16px; flex: none; border-radius: 5px; position: relative;
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--fg-faint) 75%, var(--bg));
+  }
+  .box.on { background: var(--accent); box-shadow: none; }
+  .box.on::after {
+    content: ""; position: absolute; left: 5px; top: 2px; width: 4px; height: 8px;
+    border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(42deg);
+  }
+  .leaf { flex: none; font-size: 10px; color: var(--fg-faint); }
+  .fold-tag {
+    flex: none; font-size: 9.5px; line-height: 1.5; padding: 0 4px; border-radius: 4px;
+    color: var(--fg-faint); border: 1px solid color-mix(in srgb, var(--border) 80%, var(--fg-dim));
+  }
+  .sep {
+    height: 26px; display: flex; align-items: flex-end; padding: 0 8px 3px 10px;
+    font-size: 11px; color: var(--fg-faint); letter-spacing: .03em;
+  }
+  .empty { padding-top: 46px; text-align: center; font-size: 12px; color: var(--fg-faint); }
+  .empty b { display: block; margin-bottom: 6px; color: var(--fg-dim); font-size: 12.5px; }
+  .empty i { font-style: normal; font-size: 11px; color: var(--fg-faint); }
+
+  /* ============ 搜索栏（本设计的主角） ============ */
+  .searchbar {
+    flex: none;
+    height: 35px;
+    display: flex; align-items: center; gap: 4px;
+    padding: 0 6px 0 8px;
+    background: var(--bg-alt);
+    border-bottom: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.03), 0 2px 8px rgba(0,0,0,.16);
+    overflow: hidden;
+  }
+  /* 当搜索栏收起时：height:0; opacity:0; border-bottom-color:transparent，列表区自动补满 */
+  .searchbar.collapsed {
+    height: 0; opacity: 0; border-bottom-color: transparent;
+    box-shadow: none; padding-top: 0; padding-bottom: 0;
+  }
+  .search-field {
+    flex: 1; min-width: 0;
+    height: 25px;
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 7px;
+    border-radius: 7px;
+    background: var(--field-bg);
+    border: 1px solid var(--border);
+    transition: border-color .12s ease, box-shadow .12s ease;
+  }
+  .search-field.focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+  .search-field svg { flex: none; color: var(--fg-faint); }
+  .search-field.focus svg { color: var(--accent); }
+  .search-input {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+    font: inherit; font-size: 12.5px; color: var(--fg);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .search-input::placeholder { color: var(--fg-faint); }
+  .search-clear-inline {
+    flex: none; width: 15px; height: 15px; border-radius: 50%; border: 0;
+    background: color-mix(in srgb, var(--fg-faint) 55%, transparent);
+    color: var(--bg); font-size: 9px; line-height: 15px; text-align: center; padding: 0;
+  }
+  .hits {
+    flex: none; min-width: 30px; text-align: right;
+    font-size: 10.5px; color: var(--fg-dim); font-variant-numeric: tabular-nums;
+  }
+  .hits.none { color: #ff8a95; }
+  .hits.all { color: var(--fg-faint); }
+  .nav {
+    flex: none; width: 21px; height: 21px; border-radius: 5px; border: 0; padding: 0;
+    display: grid; place-items: center; font-size: 12px; color: var(--fg-dim);
+    background: none;
+  }
+  .nav:hover { color: var(--fg); background: color-mix(in srgb, var(--bg-alt) 78%, var(--fg)); }
+  .nav:disabled { opacity: .32; }
+  .nav-close { width: 22px; height: 22px; font-size: 13px; }
+
+  /* 结果行内的高亮与“当前项” */
+  .row.hit .mark { background: color-mix(in srgb, var(--accent) 26%, transparent); border-radius: 3px; padding: 0 1px; }
+  .row.hit.current {
+    background: color-mix(in srgb, var(--bg) 84%, var(--accent));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 72%, transparent);
+  }
+  .row.hit { min-height: 38px; align-items: flex-start; padding-top: 4px; padding-bottom: 4px; }
+  .hit-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .crumb {
+    font-size: 10px; line-height: 1.5; color: var(--fg-faint);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .crumb b { font-weight: 400; }
+  .crumb .note-ico { color: var(--accent); opacity: .8; }
+  .row.hit .text { flex: none; }
+
+  /* 底栏（略） */
+  .footer {
+    flex: none; height: 32px; display: flex; align-items: center; gap: 2px;
+    padding: 0 4px 0 6px; background: var(--bg);
+    box-shadow: inset 0 1px 0 var(--border);
+  }
+  .act { display: flex; align-items: center; gap: 3px; padding: 5px 7px; border-radius: 6px;
+         font-size: 11px; color: var(--fg-faint); background: none; border: 0; }
+  .act:hover { color: var(--fg); background: color-mix(in srgb, var(--bg) 82%, var(--fg)); }
+  .act .plus { font-size: 13px; color: var(--accent); }
+  .grow { flex: 1; }
+  .gear { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; font-size: 13px; color: var(--fg-faint); }
+  .grip {
+    width: 14px; height: 14px; margin-left: 2px; flex: none;
+    background:
+      linear-gradient(135deg, transparent 45%, var(--fg-faint) 45%, var(--fg-faint) 52%, transparent 52%),
+      linear-gradient(135deg, transparent 66%, var(--fg-faint) 66%, var(--fg-faint) 73%, transparent 73%);
+  }
+
+  /* ============ 说明区 ============ */
+  .spec { max-width: 1460px; margin: 44px auto 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 18px; }
+  .spec-box {
+    padding: 16px 18px; border-radius: 12px;
+    background: #12141a; border: 1px solid #262a35;
+  }
+  .spec-box h2 { font-size: 13px; font-weight: 700; color: #dfe4f0; margin-bottom: 10px; }
+  .spec-box h2 em { font-style: normal; color: #5b9cff; margin-right: 6px; font-family: Consolas, monospace; font-size: 12px; }
+  .spec-box ul { list-style: none; display: flex; flex-direction: column; gap: 7px; }
+  .spec-box li { font-size: 12px; line-height: 1.65; color: #a6adbd; padding-left: 12px; position: relative; }
+  .spec-box li::before { content: ""; position: absolute; left: 0; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: #4b5263; }
+  .spec-box li b { color: #e2e7f2; font-weight: 600; }
+  .spec-box code {
+    font: 11px/1.6 Consolas, monospace; color: #9dc2ff;
+    background: rgba(91,156,255,.10); padding: 1px 4px; border-radius: 4px;
+  }
+  .spec-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .spec-table th, .spec-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #232733; vertical-align: top; }
+  .spec-table th { color: #7f8798; font-weight: 600; font-size: 11px; letter-spacing: .04em; }
+  .spec-table td { color: #b9c0cf; line-height: 1.6; }
+  .spec-table td:first-child { color: #e2e7f2; white-space: nowrap; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; border: 1px solid rgba(255,255,255,.18); }
+  .ask {
+    max-width: 1460px; margin: 20px auto 0; padding: 14px 18px; border-radius: 12px;
+    background: linear-gradient(180deg, rgba(91,156,255,.10), rgba(91,156,255,.035));
+    border: 1px solid rgba(91,156,255,.32);
+    font-size: 12.5px; line-height: 1.8; color: #c7d6f2;
+  }
+  .ask b { color: #eaf2ff; }
+  .ask ol { margin: 4px 0 0 18px; }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>待办清单 · <span>Ctrl+F</span> 搜索栏设计稿 v1</h1>
+  <p>
+    窗口最上面展开一条搜索栏（位于标题栏与页签之间），输入即筛，命中处高亮，<kbd>Enter</kbd> / <kbd>↑</kbd> <kbd>↓</kbd> 逐条定位，<kbd>Esc</kbd> 关闭。
+    第一张卡片是<b>可交互</b>的：按 <kbd>Ctrl</kbd>+<kbd>F</kbd> 打开，点 ✕ 关闭，输入「评审」「会」试试。
+  </p>
+</div>
+
+<div class="deck" id="deck"></div>
+
+<div class="spec">
+  <div class="spec-box">
+    <h2><em>01</em>交互</h2>
+    <table class="spec-table">
+      <tr><th>按键</th><th>行为</th></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>打开搜索栏并聚焦输入框；已打开时再按 = 全选当前关键词</td></tr>
+      <tr><td>输入</td><td>实时过滤（含拼音/中文直接用 IME 输入即可），默认选中第 1 条命中</td></tr>
+      <tr><td><kbd>Enter</kbd> / <kbd>↓</kbd></td><td>下一个命中，列表自动滚动；到末尾循环回第 1 条</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd> / <kbd>↑</kbd></td><td>上一个命中</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>关闭搜索栏、恢复原列表、保留当前 tab 与滚动位置</td></tr>
+      <tr><td>点命中行</td><td>选中该任务（父级自动展开），搜索栏保持打开</td></tr>
+      <tr><td>折叠状态下 <kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>先恢复窗口展开，再打开搜索栏</td></tr>
+    </table>
+  </div>
+
+  <div class="spec-box">
+    <h2><em>02</em>尺寸 / 颜色</h2>
+    <ul>
+      <li>搜索栏：高 <b>35px</b>，底色 <code>var(--bg-alt)</code>，下边框 1px <code>var(--border)</code>，收起时高度 0、列表自动补满</li>
+      <li>输入框：高 <b>25px</b>、圆角 <b>7px</b>、底色深色主题 <code>#131418</code>（浅色主题 <code>#fff</code>），聚焦时描边 <code>var(--accent)</code> + 20% 外发光</li>
+      <li>计数 <code>2/5</code>：10.5px 等宽数字，<code>var(--fg-dim)</code>；0 命中时变红 <span class="swatch" style="background:#ff8a95"></span><code>#ff8a95</code></li>
+      <li>行内高亮：<code>accent 26%</code> 底 + 3px 圆角；当前命中行再加 1px accent 内描边</li>
+      <li>展开动效：高度 0→35px + 淡入，<b>140ms ease</b>；列表滚动用 <code>scrollIntoView({block:"nearest"})</code>，不做整页跳动</li>
+      <li>所有颜色都走现有主题变量，皮肤 / 磨砂 / 液态玻璃下自动适配（见第 5 张卡）</li>
+    </ul>
+  </div>
+
+  <div class="spec-box">
+    <h2><em>03</em>搜索范围</h2>
+    <ul>
+      <li>范围：<b>当前清单</b>的全部任务（未完成 + 已完成），匹配<b>任务标题</b>和<b>便签内容</b></li>
+      <li>按列表原顺序排列；跨层级命中时，结果行下方用 10px 灰字显示父级路径，如 <code>产品迭代 › 需求评审会议</code></li>
+      <li>已完成命中：灰字 + 删除线 +「已完成」小标签，统一收在「已完成」隔板下</li>
+      <li>便签命中：在父级路径后接一段便签原文摘要（关键词同样高亮），前缀 <span style="color:#5b9cff">▤</span></li>
+      <li>不跨清单（只搜当前清单）；不搜设置 / 主题等其他数据；大小写不敏感，中文按字面匹配</li>
+    </ul>
+  </div>
+
+  <div class="spec-box">
+    <h2><em>04</em>边界情况</h2>
+    <ul>
+      <li>无命中：显示「没有找到「xxx」」+ 提示「换个关键词，或检查是否在已完成里」</li>
+      <li>空输入：不显示结果区，列表保持原样；计数显示 <code>–</code></li>
+      <li>搜索中新建 / 删除 / 勾选任务：结果实时重算，当前命中尽量保持在原任务上</li>
+      <li>搜索中切换清单：自动清空关键词并关闭搜索栏（避免结果指向别的清单）</li>
+      <li>窗口最小 270px 宽时：计数 + ↑↓ + ✕ 仍完整，输入框不会被挤到溢出版</li>
+      <li>主题 / 皮肤切换：搜索栏跟随换色，不重建、不闪</li>
+    </ul>
+  </div>
+</div>
+
+<div class="ask">
+  <b>已确认：</b>① 搜索包含已完成任务；② 保留父级路径；③ 便签内容一起搜（带 ▤ 摘要）；④ 只做 Electron 版，Tk 版不再同步。
+</div>
+
+<script>
+  const DELETE_ROW_ICON = "✕";
+  const ICONS = {
+    search: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4 14 14"/></svg>',
+    up: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5V3.8M4.2 7.4 8 3.6l3.8 3.8"/></svg>',
+    down: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5v8.7M11.8 8.6 8 12.4 4.2 8.6"/></svg>'
+  };
+
+  // 演示数据：当前清单
+  const TASKS = [
+    { id: 1, text: "产品迭代", kind: "group", depth: 0, leaf: 4 },
+    { id: 2, text: "需求评审会议", depth: 1, path: ["产品迭代"], note: "周三 14:00，带上上一版原型", checked: false },
+    { id: 3, text: "整理会议纪要", depth: 2, path: ["产品迭代", "需求评审会议"], note: "发到产品群", checked: false },
+    { id: 4, text: "设计稿评审", depth: 1, path: ["产品迭代"], checked: false },
+    { id: 5, text: "修一下导出按钮的样式", depth: 0, checked: false },
+    { id: 6, text: "买咖啡豆", depth: 0, checked: false },
+    { id: 7, text: "评审旧版本回归结果", depth: 0, done: true, checked: true }
+  ];
+
+  function esc(value) {
+    return String(value).replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+
+  function mark(text, query) {
+    const safe = esc(text);
+    if (!query) return safe;
+    const q = esc(query);
+    const lowerText = safe.toLowerCase();
+    const lowerQ = q.toLowerCase();
+    let out = "";
+    let from = 0;
+    let index = lowerText.indexOf(lowerQ, from);
+    if (index < 0) return safe;
+    while (index >= 0) {
+      out += safe.slice(from, index) + '<span class="mark">' + safe.slice(index, index + q.length) + "</span>";
+      from = index + q.length;
+      index = lowerText.indexOf(lowerQ, from);
+    }
+    return out + safe.slice(from);
+  }
+
+  function normalRows() {
+    return TASKS.map((task) => {
+      if (task.kind === "group") {
+        return `<div class="row group" style="padding-left:${4 + task.depth * 18}px">
+          <span class="chev"></span><span class="text">${esc(task.text)}</span>
+          <span class="leaf">${task.leaf}</span></div>`;
+      }
+      return `<div class="row${task.done ? " done" : ""}" style="padding-left:${4 + task.depth * 18}px">
+        <span class="box${task.checked ? " on" : ""}"></span>
+        <span class="text">${esc(task.text)}</span>
+        ${task.note ? '<span class="leaf">▤</span>' : ""}</div>`;
+    }).join("");
+  }
+
+  function noteExcerpt(note, query) {
+    const q = query.trim();
+    const index = note.toLowerCase().indexOf(q.toLowerCase());
+    if (!q || index < 0) return esc(note);
+    const start = Math.max(0, index - 14);
+    const end = Math.min(note.length, index + q.length + 14);
+    const head = start > 0 ? "…" : "";
+    const tail = end < note.length ? "…" : "";
+    return esc(head) + esc(note.slice(start, index))
+      + '<span class="mark">' + esc(note.slice(index, index + q.length)) + "</span>"
+      + esc(note.slice(index + q.length, end)) + esc(tail);
+  }
+
+  function hitRows(query, currentId) {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      return `<div class="empty"><i>输入关键词后这里显示命中结果</i></div>`;
+    }
+    const hits = TASKS.filter((task) => {
+      if (task.kind === "group") return false;
+      return task.text.toLowerCase().includes(q) || (task.note || "").toLowerCase().includes(q);
+    });
+    if (!hits.length) {
+      return `<div class="empty"><b>没有找到「${esc(query)}」</b><i>换个关键词，或检查是否在已完成里</i></div>`;
+    }
+    const pending = hits.filter((task) => !task.done);
+    const done = hits.filter((task) => task.done);
+    const row = (task) => {
+      const titleHit = task.text.toLowerCase().includes(query.trim().toLowerCase());
+      const noteHit = !!(task.note || "").toLowerCase().includes(query.trim().toLowerCase());
+      let crumb = "";
+      if ((task.path || []).length) {
+        crumb = task.path.map(esc).join(" › ");
+      }
+      if (noteHit && !titleHit) {
+        const noteHtml = '<span class="note-ico">▤</span> ' + noteExcerpt(task.note, query);
+        crumb = crumb ? crumb + " " + noteHtml : noteHtml;
+      }
+      const current = task.id === currentId ? " current" : "";
+      return `<div class="row hit${current}${task.done ? " done" : ""}">
+        <span class="box${task.checked ? " on" : ""}"></span>
+        <div class="hit-main">
+          <span class="text">${mark(task.text, query.trim())}</span>
+          ${crumb ? `<div class="crumb">${crumb}</div>` : ""}
+        </div>
+        ${task.done ? '<span class="fold-tag">已完成</span>' : ""}
+      </div>`;
+    };
+    let html = pending.map(row).join("");
+    if (done.length) {
+      html += `<div class="sep">已完成</div>` + done.map(row).join("");
+    }
+    return html;
+  }
+
+  function countHits(query, includeDone = true) {
+    const q = query.trim().toLowerCase();
+    if (!q) return { total: 0, list: [] };
+    const list = TASKS.filter((task) => {
+      if (task.kind === "group") return false;
+      if (!includeDone && task.done) return false;
+      return task.text.toLowerCase().includes(q) || (task.note || "").toLowerCase().includes(q);
+    });
+    return { total: list.length, list };
+  }
+
+  const CARD_STATES = [
+    { theme: "dark", caption: "A · 深色主题（可交互）", hint: "按 Ctrl+F 打开", interactive: true, query: "评审", open: true, current: 2 },
+    { theme: "dark", caption: "B · 刚打开，还没输入", hint: "placeholder 状态", interactive: false, open: true, focus: true },
+    { theme: "dark", caption: "C · 无命中", hint: "0 结果", interactive: false, query: "周报", open: true },
+    { theme: "light", caption: "D · 浅色主题", hint: "「原型」命中便签", interactive: false, query: "原型", open: true, current: 2 },
+    { theme: "skin", caption: "E · 皮肤 / 磨砂玻璃", hint: "跟随主题变量", interactive: false, query: "评审", open: true, current: 4 },
+    { theme: "dark", wide: true, caption: "F · 宽窗口 420px", hint: "长路径不折行，靠省略号", interactive: false, query: "评审", open: true, current: 3 }
+  ];
+
+  function renderCard(config, index) {
+    const frameClass = ["frame"];
+    if (config.theme === "light") frameClass.push("light");
+    if (config.theme === "skin") frameClass.push("skin-on");
+
+    const query = config.query || "";
+    const stats = countHits(query);
+    const hits = config.open ? stats.total : 0;
+    const currentId = config.current || (stats.list[0] ? stats.list[0].id : 0);
+    const currentIndex = Math.max(0, stats.list.findIndex((task) => task.id === currentId));
+    const hitsText = query.trim()
+      ? (hits ? `${currentIndex + 1}/${hits}` : "0")
+      : "–";
+    const hitsClass = query.trim() ? (hits ? "" : " none") : " all";
+
+    const listHtml = config.open && query.trim() ? hitRows(query, currentId) : normalRows();
+
+    const card = document.createElement("div");
+    card.className = "card" + (config.wide ? " wide" : "");
+    card.innerHTML = `
+      <div class="card-cap"><b>${config.caption}</b><span>${config.hint}</span></div>
+      <div class="win">
+        <div class="${frameClass.join(" ")}">
+          ${config.theme === "skin" ? '<div class="skin-layer"></div><div class="skin-scrim"></div>' : ""}
+          <div class="titlebar">
+            <span class="dot"></span>
+            <span class="title">工作</span>
+            <span class="chev-down">▾</span>
+            <span class="stat">6 项未完成</span>
+            <span class="fold">▴</span>
+          </div>
+
+          <div class="searchbar${config.open ? "" : " collapsed"}">
+            <div class="search-field${config.focus ? " focus" : ""}">
+              ${ICONS.search}
+              <input class="search-input" placeholder="搜索待办、便签…" value="${esc(query)}" readonly />
+            </div>
+            <span class="hits${hitsClass}">${hitsText}</span>
+            <button class="nav" ${hits ? "" : "disabled"} title="上一个 (Shift+Enter)">${ICONS.up}</button>
+            <button class="nav" ${hits ? "" : "disabled"} title="下一个 (Enter)">${ICONS.down}</button>
+            <button class="nav nav-close" title="关闭 (Esc)">✕</button>
+          </div>
+
+          <div class="progress"><i></i></div>
+          <div class="tabs">
+            <button class="tab active" style="--tab-accent:var(--accent)">未完成 <b>6</b></button>
+            <button class="tab" style="--tab-accent:var(--tab-done)">已完成 <b>4</b></button>
+            <span class="tab-spacer"></span>
+            <button class="switch" title="上一个清单">‹</button>
+            <button class="switch" title="下一个清单">›</button>
+          </div>
+
+          <div class="rows" data-rows>${listHtml}</div>
+
+          <div class="footer">
+            <button class="act"><span class="plus">＋</span>新建</button>
+            <button class="act">展开</button>
+            <button class="act">折叠</button>
+            <span class="grow"></span>
+            <button class="gear">⚙</button>
+            <div class="grip"></div>
+          </div>
+        </div>
+      </div>`;
+    return card;
+  }
+
+  const deck = document.getElementById("deck");
+  const cards = CARD_STATES.map((config, index) => {
+    const card = renderCard(config, index);
+    deck.appendChild(card);
+    return { config, card };
+  });
+
+  // ------- 只让第一张卡可交互：Ctrl+F / 输入 / Enter / Esc -------
+  const live = cards[0];
+  const liveFrame = live.card.querySelector(".frame");
+  const liveBar = live.card.querySelector(".searchbar");
+  const liveField = live.card.querySelector(".search-field");
+  const liveInput = live.card.querySelector(".search-input");
+  const liveHits = live.card.querySelector(".hits");
+  const liveRows = live.card.querySelector(".rows");
+  const liveNavs = live.card.querySelectorAll(".nav:not(.nav-close)");
+
+  let liveQuery = "评审";
+  let liveCurrent = 2;
+  let liveOpen = true;
+
+  liveInput.removeAttribute("readonly");
+
+  function liveHitsList() {
+    return countHits(liveQuery).list;
+  }
+
+  function currentIndexOf(list) {
+    const index = list.findIndex((task) => task.id === liveCurrent);
+    return index < 0 ? 0 : index;
+  }
+
+  function paintLive() {
+    const list = liveHitsList();
+    const query = liveQuery.trim();
+    const total = list.length;
+
+    if (query && total) {
+      const index = currentIndexOf(list);
+      liveCurrent = list[index].id;
+      liveHits.textContent = `${index + 1}/${total}`;
+      liveHits.className = "hits";
+    } else {
+      liveHits.textContent = query ? "0" : "–";
+      liveHits.className = "hits" + (query ? " none" : " all");
+    }
+    liveNavs.forEach((button) => { button.disabled = !total; });
+
+    liveBar.classList.toggle("collapsed", !liveOpen);
+    liveField.classList.toggle("focus", liveOpen && document.activeElement === liveInput);
+    liveRows.innerHTML = liveOpen && query ? hitRows(liveQuery, liveCurrent) : normalRows();
+  }
+
+  function stepLive(delta) {
+    const list = liveHitsList();
+    if (!list.length) return;
+    const index = currentIndexOf(list);
+    const next = (index + delta + list.length) % list.length;
+    liveCurrent = list[next].id;
+    paintLive();
+    const current = liveRows.querySelector(".row.current");
+    if (current) current.scrollIntoView({ block: "nearest" });
+  }
+
+  liveInput.addEventListener("input", () => {
+    liveQuery = liveInput.value;
+    liveCurrent = 0;
+    paintLive();
+  });
+  liveInput.addEventListener("focus", () => liveField.classList.add("focus"));
+  liveInput.addEventListener("blur", () => liveField.classList.remove("focus"));
+  liveInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      stepLive(event.shiftKey ? -1 : 1);
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      liveOpen = false;
+      liveInput.blur();
+      paintLive();
+    }
+  });
+
+  live.card.querySelector(".nav-close").addEventListener("click", () => {
+    liveOpen = false;
+    liveInput.blur();
+    paintLive();
+  });
+  liveNavs[0].addEventListener("click", () => stepLive(-1));
+  liveNavs[1].addEventListener("click", () => stepLive(1));
+  live.card.querySelector(".searchbar").addEventListener("click", (event) => {
+    if (event.target.closest(".nav")) return;
+    liveInput.focus();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      liveOpen = true;
+      paintLive();
+      liveInput.focus();
+      liveInput.select();
+    }
+  });
+
+  paintLive();
+</script>
+</body>
+</html>
