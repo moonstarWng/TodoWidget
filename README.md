@@ -16,6 +16,16 @@ Electron + React/TypeScript 桌面端，Windows 10/11（x64）。
 
 ## 它有什么
 
+### AI 联动
+
+通过本机 MCP 接口，让 AI 助手（opencode、Claude Desktop 等）直接读写待办清单：
+
+- AI 可以读取清单、按项目清单创建任务树、勾选完成
+- AI 新建的任务带 `AI` 标记
+- AI 勾完成默认自动通过；也可以在设置里切到「手动审批」，在主界面逐项或全部「通过 / 驳回」
+- 接口只监听本机 `127.0.0.1`，带随机 token；可在设置里关闭
+- 配置方法见 [`desktop/README.md`](desktop/README.md#ai-联动)
+
 ### 待办
 
 - **多清单**：每份清单一个颜色，任务、便签、顺序各自独立
@@ -80,6 +90,7 @@ Electron + React/TypeScript 桌面端，Windows 10/11（x64）。
 
 - 全部数据存在本机 `%APPDATA%\TodoWidget`：`todo_data.db`（SQLite）、`todo_config.json`、`note_images/`、`theme_bg/`
 - 平时不联网，只有「检查更新」会访问 GitHub Releases
+- AI 联动接口只监听本机 `127.0.0.1`，连接信息带随机 token，不会上传数据
 - 备份或换电脑：把整个 `%APPDATA%\TodoWidget` 文件夹复制走就行
 
 ## 开发
@@ -112,7 +123,7 @@ npm run test:ui      # 跑 Playwright 回归测试
 
 ## English
 
-**TodoWidget** is a lightweight Windows desktop to-do list and notes widget: multiple lists, subtasks, due dates, search, a Gantt view, Markdown notes with pasted screenshots and clickable local file paths, customizable themes (colors, gradients, image skins, frosted glass), always-on-top and multi-monitor support. All data stays local in SQLite. Download the latest installer from [Releases](https://github.com/moonstarWng/TodoWidget/releases/latest).
+**TodoWidget** is a lightweight Windows desktop to-do list and notes widget: multiple lists, subtasks, due dates, search, a Gantt view, Markdown notes with pasted screenshots and clickable local file paths, customizable themes (colors, gradients, image skins, frosted glass), always-on-top and multi-monitor support. It also exposes a local-only MCP interface so AI assistants can read lists, create task trees and complete tasks. All data stays local in SQLite. Download the latest installer from [Releases](https://github.com/moonstarWng/TodoWidget/releases/latest).
 
 ## License
 

@@ -1,13 +1,15 @@
 # 待办清单 · Electron 桌面端
 
-这是新前端（Electron + React/TS + Python sidecar）的工程，跑在 `feat/electron` 分支。
-老 Tk 版（`todo.py` / `待办清单.exe`）完全没动。
+这是 Electron + React/TS + Python sidecar 的工程，也是当前主版本。
+老 Tk 版（`todo.py` / `待办清单.exe`）已定稿，不再维护。
 
 ## 结构
 
 ```
 desktop/
   main.js                 Electron 主进程：窗口/托盘/几何/单实例/更新/看图
+  ai-bridge.js            本机 AI 联动 HTTP 接口（127.0.0.1 + token）
+  mcp-server.js           把 AI 接口包装成 MCP 工具
   preload.js              contextBridge：把 RPC 暴露给渲染进程
   renderer/               React + TypeScript + Vite
   tests/                  Playwright 端到端用例（临时数据目录）
@@ -91,5 +93,6 @@ npm run test:ui        # 或 npx playwright test tests/regressions.spec.ts
 - 清单管理：新建清单、隐藏/删除/恢复/彻底删除、批量管理（勾选/全选/批量操作）、数量与剩余天数、窗口高度随内容
 - 皮肤：图片/渐变底图、磨砂、顶底栏、圆角边框
 - 收起：窗口收成顶栏那么宽，标题可选常用预设文字（默认「待办清单」）或自定义；支持跑马灯 / 呼吸 / 打字机 / 淡入淡出，可叠加
+- AI 联动：本机 MCP 接口 + 设置页签，AI 可按清单建任务、勾完成，默认自动通过 / 可切手动审批
 - 托盘、单实例、窗口几何保存、Python sidecar 自动重启、便携版自更新（GitHub Releases）
 
