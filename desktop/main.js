@@ -5,6 +5,7 @@ const { pathToFileURL } = require("url");
 const fs = require("fs");
 const path = require("path");
 const { readClipboardImage, removeTempImage } = require("./clipboard-image");
+const { createAiBridge } = require("./ai-bridge");
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -248,6 +249,7 @@ let managerWindow = null;
 let ganttWindow = null;
 let tray = null;
 let rpc = null;
+let aiBridge = null;
 let dataDir = "";
 const noteWindows = new Map();
 const noteTimers = new Map();
@@ -989,6 +991,34 @@ function broadcastState(sender, result) {
 }
 
 /**
+ * AI 联动接口改了数据：更新缓存并推给所有窗口
+ * @param {object} result 后端返回的最新状态
+ */
+function applyExternalState(result) {
+  if (!result || !Array.isArray(result.lists)) return;
+  if (mainWindow && result.conf) mainWindow.__conf = result.conf;
+  broadcastState(null, result);
+}
+
+/**
+ * 启动 AI 联动桥（监听本机回环地址，把连接信息写进数据目录）
+ * @param {object} state 启动时的后端状态
+ */
+function startAiBridge(state) {
+  if (aiBridge) return;
+  const conf = (state && state.conf) || {};
+  aiBridge = createAiBridge({
+    dataDir,
+    call: (method, params) => rpc.call(method, params, 30000),
+    onState: applyExternalState,
+    log,
+    mcpServer: path.join(__dirname, "mcp-server.js"),
+    version: (state && state.version) || app.getVersion(),
+  });
+  aiBridge.setEnabled(conf.ai_enabled !== false);
+}
+
+/**
  * 当前显示器的工作区：传了窗口就按窗口所在的屏，否则主屏
  * @param {BrowserWindow} win 参考窗口
  */
@@ -1652,6 +1682,7 @@ async function start() {
   }
   log("backend ready, lists:", state.lists.length, "version:", state.version,
       "in", Date.now() - launchAt, "ms");
+  startAiBridge(state);
   applyMainWindowState(state);
   scheduleWarmNote(1200);
   // 设置/清单管理/配色编辑器也提前建好隐藏窗口，打开时直接显示
@@ -1689,7 +1720,12 @@ ipcMain.handle("rpc", async (event, method, ...args) => {
     if (result && Array.isArray(result.lists)) cachedState = result;
     if (mainWindow && result && result.conf) mainWindow.__conf = result.conf;
     // 主界面里改了置顶/锁定大小，托盘菜单的勾选状态也要跟着变
-    if (method === "set_conf" || method === "reset_conf") refreshTrayMenu();
+    if (method === "set_conf" || method === "reset_conf") {
+      refreshTrayMenu();
+      if (aiBridge && result && result.conf) {
+        aiBridge.setEnabled(result.conf.ai_enabled !== false);
+      }
+    }
     if (method === "reset_conf" && result && result.conf && mainWindow) {
       // 配置重置后把窗口也摆回默认：展开、大小回到默认、置顶按默认来
       applyFolded(false);
@@ -1709,7 +1745,7 @@ function windowOf(event) {
   return BrowserWindow.fromWebContents(event.sender);
 }
 
-ipcMain.handle("window:resize", (event, width, height) => {
+ipcMain.handle("window:resize", (event, width, height, x, y) => {
   const win = windowOf(event);
   if (!win) return;
   const isSettings = win === settingsWindow;
@@ -1720,10 +1756,19 @@ ipcMain.handle("window:resize", (event, width, height) => {
     : isTheme ? 620 : MIN_CONTENT_W) + SHADOW_MARGIN * 2;
   const minHeight = (isSettings ? 300 : isNote ? 180 : isManager ? 240
     : isTheme ? 420 : MIN_CONTENT_H) + SHADOW_MARGIN * 2;
-  win.setBounds({
-    width: Math.max(minWidth, Math.round(width)),
-    height: Math.max(minHeight, Math.round(height)),
-  });
+  const nextWidth = Math.max(minWidth, Math.round(width));
+  const nextHeight = Math.max(minHeight, Math.round(height));
+  const bounds = { width: nextWidth, height: nextHeight };
+  // 拖左边时右边要钉住：宽度被最小值截断后按右边界反推 x，窗口不能整体跑偏
+  if (Number.isFinite(x)) {
+    const right = Math.round(x) + Math.round(width);
+    bounds.x = right - nextWidth;
+  }
+  if (Number.isFinite(y)) {
+    const bottom = Math.round(y) + Math.round(height);
+    bounds.y = bottom - nextHeight;
+  }
+  win.setBounds(bounds);
 });
 
 ipcMain.handle("window:minimize", (event) => {
@@ -2040,6 +2085,15 @@ ipcMain.handle("app:info", () => ({
   version: app.getVersion(),
 }));
 
+ipcMain.handle("ai:status", () => (aiBridge ? aiBridge.status() : {
+  enabled: false,
+  running: false,
+  port: 0,
+  url: "",
+  bridge_file: "",
+  mcp_server: "",
+}));
+
 /**
  * 开机自启要指到「用户双击的那个 exe」：便携版每次运行都解压到临时目录，
  * 用 process.execPath 会随临时目录失效，所以优先用 PORTABLE_EXECUTABLE_FILE。
@@ -2161,6 +2215,7 @@ if (!gotElectronLock || !gotGlobalLock) {
   app.on("second-instance", showWindow);
   app.on("before-quit", () => {
     quitting = true;
+    if (aiBridge) aiBridge.stop();
     if (rpc) rpc.stop();
   });
   app.on("window-all-closed", () => {

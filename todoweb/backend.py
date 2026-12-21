@@ -19,15 +19,16 @@ from PIL import Image
 
 from todowidget import fonts
 from todowidget.paths import CONF_FILE, DATA_DIR, DB_FILE
-from todowidget.store import Store, leaf_stats, now_str
+from todowidget.store import Store, leaf_stats, now_str, walk
 from todowidget.theme import (GRADIENTS, LIST_COLORS, P, TAB_COLORS, THEMES,
                               THEME_NAMES, apply_palette, best_text_color,
                               contrast_ratio, custom_scheme, hex_to_rgb,
                               mix_color, set_theme)
 from todowidget.version import APP_VERSION
 
-from .service import (find_bucket, make_item, normalize, pinned_first, remove,
-                      set_all_open, subtree_contains, toggle)
+from .service import (find_bucket, make_item, normalize, pending_review_count,
+                      pinned_first, remove, set_all_open, subtree_contains,
+                      toggle)
 
 CONF_DEFAULTS = {
     "theme": "dark",
@@ -40,9 +41,15 @@ CONF_DEFAULTS = {
     "resize_locked": False,
     "collapsed": False,
     "folded_height": 40,
+    # 收起横条显示的文字（留空用「待办清单」）和可叠加的文字动画
+    "folded_text": "",
+    "folded_effects": [],
     "themes": [],
     "favorites": [],
     "geom": "",
+    "ai_enabled": True,
+    # AI 勾完成后的审批方式：auto 自动通过；manual 先进入待审阅等用户确认
+    "ai_review_mode": "auto",
 }
 
 
@@ -55,6 +62,7 @@ class WebBackend:
         self.store = Store(self.db_path, import_json=not db_path)
         self.store.purge_deleted(30)
         self.store.ensure_current()
+        self._normalize_all()
         self.conf = self.load_conf()
         self.window = None
         self._image_cache = {}
@@ -129,6 +137,7 @@ class WebBackend:
         # 默认值里的列表是共享对象，重置时换成各自的空列表
         self.conf["themes"] = []
         self.conf["favorites"] = []
+        self.conf["folded_effects"] = []
         self.save_conf()
         return self.state()
 
@@ -479,11 +488,13 @@ class WebBackend:
             else:
                 pending += 1
         leaf_done, leaf_total = leaf_stats({"children": self.store.items})
+        review_pending = pending_review_count({"children": self.store.items})
         return {
             "lists": lists,
             "current": self.store.current,
             "counts": {"pending": pending, "done": done},
             "progress": [leaf_done, leaf_total],
+            "review_pending": review_pending,
             "conf": self.conf,
             "palette": self.palette(),
             "themes": self.theme_choices(),
@@ -498,6 +509,7 @@ class WebBackend:
     def item_json(self, it):
         """单个任务节点的前端结构"""
         kids = it.get("children") or []
+        review_count = pending_review_count(it)
         node = {
             "id": it["id"],
             "text": it.get("text") or "",
@@ -511,6 +523,11 @@ class WebBackend:
             "note_pinned": bool(it.get("note_pinned")),
             "note_pos": it.get("note_pos") or "",
             "note_size": it.get("note_size") or "",
+            "creator": it.get("creator") or "",
+            "review_status": it.get("review_status") or "",
+            "reviewed_at": it.get("reviewed_at") or "",
+            "pending_review": review_count > 0,
+            "review_count": review_count,
             "children": [self.item_json(k) for k in kids],
         }
         if kids:
@@ -578,6 +595,7 @@ class WebBackend:
                     if note_hit and not title_hit:
                         excerpt = self._note_excerpt(
                             note, note.lower().find(needle), len(needle))
+                    review_count = pending_review_count(it)
                     hits.append({
                         "id": it["id"],
                         "text": title,
@@ -585,6 +603,10 @@ class WebBackend:
                         "due": it.get("due") or "",
                         "path": list(trail),
                         "note_excerpt": excerpt,
+                        "creator": it.get("creator") or "",
+                        "review_status": it.get("review_status") or "",
+                        "pending_review": review_count > 0,
+                        "review_count": review_count,
                     })
                 walk(it.get("children") or [], trail + [title])
 
@@ -795,8 +817,231 @@ class WebBackend:
     def toggle_item(self, item_id):
         item = self.store.find_item(item_id)
         if item is not None:
+            self._clear_review(item)
             toggle(item, not item.get("done"), now_str())
             normalize(self.store.items)
+            self.store.save()
+        return self.state()
+
+    @staticmethod
+    def _clear_review(item):
+        """清掉一棵子树上的 AI 审阅标记（用户自己勾选时以用户为准）
+
+        :param item: 任务节点
+        """
+        for node, _ in walk([item]):
+            node["review_status"] = ""
+            node["reviewed_at"] = ""
+
+    @staticmethod
+    def _validate_due(value):
+        """校验并规整预期完成日期
+
+        :param value: 字符串日期，允许为空
+        """
+        text = str(value or "").strip()
+        if not text:
+            return ""
+        try:
+            datetime.strptime(text, "%Y-%m-%d")
+        except ValueError:
+            raise ValueError("due 需要 YYYY-MM-DD 格式")
+        return text
+
+    def _build_ai_item(self, spec, parent_id, created, depth=0):
+        """按 AI 给的描述递归建任务节点
+
+        :param spec: {text, note?, due?, subtasks?}
+        :param parent_id: 父任务 id，根层为空
+        :param created: 输出参数：记录新建任务的 id/文本/父级
+        :param depth: 当前嵌套深度，防止异常输入过深
+        """
+        if depth > 12 or len(created) >= 500:
+            raise ValueError("任务层级或数量过多")
+        if not isinstance(spec, dict):
+            raise ValueError("任务描述必须是对象")
+        text = str(spec.get("text") or "").strip()
+        if not text:
+            raise ValueError("任务内容不能为空")
+        item = make_item(text)
+        item["creator"] = "ai"
+        note = spec.get("note")
+        if note:
+            item["note"] = str(note)
+        due = self._validate_due(spec.get("due"))
+        if due:
+            item["due"] = due
+        created.append({"id": item["id"], "text": text,
+                        "parent_id": parent_id})
+        subtasks = spec.get("subtasks") or spec.get("children") or []
+        if not isinstance(subtasks, list):
+            raise ValueError("subtasks 必须是数组")
+        for sub in subtasks:
+            item["children"].append(
+                self._build_ai_item(sub, item["id"], created, depth + 1))
+        return item
+
+    def _normalize_all(self):
+        """对每份清单重新推导父子完成状态（AI 可能操作非当前清单）"""
+        for lst in self.store.lists:
+            normalize(lst.get("items") or [])
+
+    def _resolve_ai_list(self, payload):
+        """给 AI 建任务定位清单：优先 list_id，其次 list_name，最后当前清单
+
+        :param payload: AI 请求，可能带 list_id / list_name
+        """
+        list_id = str(payload.get("list_id") or "").strip()
+        list_name = str(payload.get("list_name") or "").strip()
+        if list_id:
+            lst = self.store.find_list(list_id)
+            if lst is None:
+                raise ValueError("找不到清单: {}".format(list_id))
+            return lst
+        if list_name:
+            target = list_name.lower()
+            visible = self.store.visible_lists()
+            for lst in visible:
+                name = str(lst.get("name") or "").strip().lower()
+                if name == target:
+                    return lst
+            names = "、".join(
+                str(lst.get("name") or "") for lst in visible)
+            raise ValueError(
+                "找不到清单「{}」，现有清单: {}".format(list_name, names))
+        lst = self.store.current_list()
+        if lst is None:
+            raise ValueError("没有可用的清单")
+        return lst
+
+    def ai_create(self, payload):
+        """AI 建立任务和子任务
+
+        :param payload: {list_id?, list_name?, parent_id?, tasks?: [...]}；
+                        只传单条任务时也接受 {text, subtasks?}
+        """
+        if not isinstance(payload, dict):
+            raise ValueError("请求内容必须是对象")
+        specs = payload.get("tasks")
+        if specs is None:
+            specs = [payload]
+        if not isinstance(specs, list) or not specs:
+            raise ValueError("tasks 不能为空")
+        parent_id = str(payload.get("parent_id") or "")
+        parent = self.store.find_item(parent_id) if parent_id else None
+        if parent_id and parent is None:
+            raise ValueError("找不到父任务: {}".format(parent_id))
+        if parent is not None:
+            bucket = parent.setdefault("children", [])
+            parent["open"] = True
+        else:
+            lst = self._resolve_ai_list(payload)
+            bucket = lst["items"]
+        created = []
+        new_items = [self._build_ai_item(spec, parent_id, created)
+                     for spec in specs]
+        bucket.extend(new_items)
+        self._normalize_all()
+        self.store.save()
+        data = self.state()
+        data["created"] = created
+        if created:
+            data["new_id"] = created[0]["id"]
+        return data
+
+    def ai_complete(self, item_id):
+        """AI 把任务勾成完成；默认直接通过，配置成手动审批时进入待审阅
+
+        :param item_id: 任务 id
+        """
+        item = self.store.find_item(item_id)
+        if item is None:
+            raise ValueError("找不到任务: {}".format(item_id))
+        stamp = now_str()
+        mode = str(self.conf.get("ai_review_mode") or "auto")
+        manual = mode == "manual"
+        changed = [False]
+
+        def complete(node):
+            kids = node.get("children") or []
+            if kids:
+                for kid in kids:
+                    complete(kid)
+                return
+            if not node.get("done"):
+                node["done"] = True
+                node["completed_at"] = stamp
+                if manual:
+                    node["review_status"] = "pending"
+                    node["reviewed_at"] = ""
+                else:
+                    node["review_status"] = "approved"
+                    node["reviewed_at"] = stamp
+                changed[0] = True
+
+        complete(item)
+        if changed[0]:
+            self._normalize_all()
+            self.store.save()
+        return self.state()
+
+    def review_approve(self, item_id):
+        """用户审阅通过（连同子树里所有待审项）
+
+        :param item_id: 任务 id
+        """
+        item = self.store.find_item(item_id)
+        if item is None:
+            raise ValueError("找不到任务: {}".format(item_id))
+        stamp = now_str()
+        touched = 0
+        for node, _ in walk([item]):
+            if node.get("review_status") == "pending":
+                node["review_status"] = "approved"
+                node["reviewed_at"] = stamp
+                touched += 1
+        if touched:
+            self.store.save()
+        return self.state()
+
+    def review_reject(self, item_id):
+        """用户审阅不通过：把待审项退回未完成
+
+        :param item_id: 任务 id
+        """
+        item = self.store.find_item(item_id)
+        if item is None:
+            raise ValueError("找不到任务: {}".format(item_id))
+        stamp = now_str()
+        touched = 0
+        for node, _ in walk([item]):
+            if node.get("review_status") == "pending":
+                node["done"] = False
+                node["completed_at"] = None
+                node["review_status"] = "rejected"
+                node["reviewed_at"] = stamp
+                touched += 1
+        if touched:
+            self._normalize_all()
+            self.store.save()
+        return self.state()
+
+    def review_approve_all(self, list_id=""):
+        """用户一键通过某个清单里所有待审项
+
+        :param list_id: 清单 id，空字符串表示当前清单
+        """
+        lst = self.store.find_list(list_id) if list_id else self.store.current_list()
+        if lst is None:
+            raise ValueError("找不到清单: {}".format(list_id))
+        stamp = now_str()
+        touched = 0
+        for node, _ in walk(lst.get("items") or []):
+            if node.get("review_status") == "pending":
+                node["review_status"] = "approved"
+                node["reviewed_at"] = stamp
+                touched += 1
+        if touched:
             self.store.save()
         return self.state()
 

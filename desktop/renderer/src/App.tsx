@@ -22,7 +22,8 @@ type MenuItem = {
 type DialogState =
   | { kind: "prompt"; title: string; value: string; onOk: (value: string) => void }
   | { kind: "date"; title: string; value: string; onOk: (value: string) => void }
-  | { kind: "confirm"; message: string; onOk: () => void };
+  | { kind: "confirm"; message: string; onOk: () => void }
+  | { kind: "review"; itemId: string; title: string; count: number };
 
 type Group = {
   kind: "day" | "month" | "year";
@@ -187,6 +188,7 @@ type RowProps = {
   onRowClick: (id: string) => void;
   onContext: (event: ReactMouseEvent, id: string) => void;
   onOpenNote: (id: string) => void;
+  onReview: (id: string) => void;
   dragId: string | null;
   dropTarget: DropTarget | null;
   onRowPointerDown: (event: ReactPointerEvent<HTMLDivElement>, id: string) => void;
@@ -264,6 +266,19 @@ function Row(props: RowProps) {
           {item.note ? <span className="note" title="有便签">✎</span> : null}
         </span>
       )}
+      {item.creator === "ai" ? <span className="ai-tag" title="AI 创建">AI</span> : null}
+      {item.pending_review ? (
+        <button
+          className="review-badge"
+          title={`${item.review_count} 项 AI 完成待审阅，点击审阅`}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onReview(item.id);
+          }}
+        >
+          待审{item.review_count > 1 ? ` ${item.review_count}` : ""}
+        </button>
+      ) : null}
       {item.pinned ? <span className="pin" title="置顶">📌</span> : null}
       {due ? (
         <span
@@ -339,6 +354,7 @@ type HitRowProps = {
   onToggle: (id: string) => void;
   onOpenNote: (id: string) => void;
   onContext: (event: ReactMouseEvent, id: string) => void;
+  onReview: (id: string) => void;
 };
 
 /**
@@ -394,12 +410,108 @@ function HitRow(props: HitRowProps): JSX.Element {
           </div>
         ) : null}
       </div>
+      {hit.creator === "ai" ? <span className="ai-tag">AI</span> : null}
+      {hit.pending_review ? (
+        <button
+          className="review-badge"
+          title={`${hit.review_count} 项 AI 完成待审阅，点击审阅`}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onReview(hit.id);
+          }}
+        >
+          待审{hit.review_count > 1 ? ` ${hit.review_count}` : ""}
+        </button>
+      ) : null}
       {due ? (
         <span className={`due ${due.kind}`} title={`预期完成：${hit.due}`}>
           {due.label}
         </span>
       ) : null}
       {hit.done ? <span className="fold-tag">已完成</span> : null}
+    </div>
+  );
+}
+
+/**
+ * 行文字被截断时，悬停一小会儿浮出完整内容
+ * 只在 scrollWidth 超出时才弹，没截断的任务不打扰
+ */
+function RowTextHint(): JSX.Element | null {
+  const [hint, setHint] = useState<{
+    text: string;
+    left: number;
+    top: number;
+    maxWidth: number;
+    above: boolean;
+  } | null>(null);
+  const timer = useRef(0);
+  const current = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const hide = () => {
+      window.clearTimeout(timer.current);
+      current.current = null;
+      setHint((prev) => (prev ? null : prev));
+    };
+    const schedule = (el: HTMLElement) => {
+      if (el === current.current) return;
+      window.clearTimeout(timer.current);
+      current.current = el;
+      setHint((prev) => (prev ? null : prev));
+      timer.current = window.setTimeout(() => {
+        if (!el.isConnected || el !== current.current) return;
+        // 只有真的被省略号截断才提示，短任务不弹
+        if (el.scrollWidth <= el.clientWidth + 1) return;
+        const text = (el.textContent || "").trim();
+        if (!text) return;
+        const rect = el.getBoundingClientRect();
+        const maxWidth = Math.min(360, window.innerWidth - 16);
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - maxWidth - 8));
+        // 任务最多 200 字，这里按最宽 360px 估个高度，决定放下方还是上方
+        const lines = Math.ceil((text.length * 12.5) / (maxWidth - 18));
+        const estimate = Math.min(140, lines * 18 + 12);
+        const below = rect.bottom + 6;
+        const above = below + estimate > window.innerHeight - 8;
+        setHint({
+          text,
+          left,
+          top: above ? rect.top - 6 : below,
+          maxWidth,
+          above,
+        });
+      }, 260);
+    };
+    const onOver = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const el = target?.closest<HTMLElement>(".rows .row .text") || null;
+      if (!el) {
+        hide();
+        return;
+      }
+      schedule(el);
+    };
+    document.addEventListener("mouseover", onOver);
+    document.addEventListener("pointerdown", hide, true);
+    document.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.clearTimeout(timer.current);
+      document.removeEventListener("mouseover", onOver);
+      document.removeEventListener("pointerdown", hide, true);
+      document.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, []);
+
+  if (!hint) return null;
+  return (
+    <div
+      className={`row-hint${hint.above ? " above" : ""}`}
+      style={{ left: hint.left, top: hint.top, maxWidth: hint.maxWidth }}
+      role="tooltip"
+    >
+      {hint.text}
     </div>
   );
 }
@@ -452,12 +564,130 @@ function DoneGroup(props: DoneGroupProps): JSX.Element {
   );
 }
 
+const FOLDED_EFFECTS = ["marquee", "breathe", "typewriter", "fade"] as const;
+type FoldedEffect = (typeof FOLDED_EFFECTS)[number];
+
+/** 配置里启用的收起文字动画（未知值忽略） */
+function foldedEffectsOf(conf: Record<string, unknown>): FoldedEffect[] {
+  const raw = conf.folded_effects;
+  if (!Array.isArray(raw)) return [];
+  return FOLDED_EFFECTS.filter((effect) => raw.includes(effect));
+}
+
+/** 收起横条显示的文字，留空回落到「待办清单」 */
+function foldedLabelOf(conf: Record<string, unknown>): string {
+  const text = typeof conf.folded_text === "string" ? conf.folded_text.trim() : "";
+  return text || "待办清单";
+}
+
 /**
- * 收起状态下横条需要多宽：按顶栏实际内容量出来（标题固定为「待办清单」），
+ * 打字机效果：逐字写出再逐字删掉，循环播放
+ * @param text 要显示的完整文字
+ * @param enabled 是否启用
+ */
+function useTypedText(text: string, enabled: boolean): string {
+  const [shown, setShown] = useState(enabled ? "" : text);
+  useEffect(() => {
+    if (!enabled) {
+      setShown(text);
+      return undefined;
+    }
+    let alive = true;
+    let timer = 0;
+    let length = 0;
+    let growing = true;
+    const tick = () => {
+      if (!alive) return;
+      length += growing ? 1 : -1;
+      if (growing && length >= text.length) {
+        length = text.length;
+        growing = false;
+        timer = window.setTimeout(tick, 2000);
+      } else if (!growing && length <= 0) {
+        length = 0;
+        growing = true;
+        timer = window.setTimeout(tick, 700);
+      } else {
+        timer = window.setTimeout(tick, growing ? 120 : 55);
+      }
+      setShown(text.slice(0, length));
+    };
+    setShown("");
+    timer = window.setTimeout(tick, 300);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [text, enabled]);
+  return enabled ? shown : text;
+}
+
+/**
+ * 收起横条的自定义文字和叠加动画
+ * 跑马灯只在文字真的超出横条宽度时启动，两份文字首尾相接循环滚动。
+ */
+function FoldedTitle(props: { text: string; effects: FoldedEffect[] }) {
+  const { text, effects } = props;
+  const marquee = effects.includes("marquee");
+  const fade = effects.includes("fade");
+  const shown = useTypedText(text, effects.includes("typewriter"));
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const copyRef = useRef<HTMLSpanElement | null>(null);
+  const [overflow, setOverflow] = useState(false);
+
+  /**
+   * 量一下文字是否超出横条；超出才开跑马灯，否则保持静止
+   */
+  function measureOverflow() {
+    const wrap = wrapRef.current;
+    const copy = copyRef.current;
+    if (!wrap || !copy) return;
+    // 用 getBoundingClientRect 量：inline 元素的 scrollWidth 恒为 0，量不出文字宽度
+    setOverflow(copy.getBoundingClientRect().width > wrap.clientWidth + 1);
+  }
+
+  useEffect(() => {
+    if (!marquee) {
+      setOverflow(false);
+      return undefined;
+    }
+    measureOverflow();
+    const wrap = wrapRef.current;
+    if (!wrap) return undefined;
+    const observer = new ResizeObserver(measureOverflow);
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, [marquee, text]);
+
+  // 打字机逐字变化时文字宽度也变了，重新判断要不要滚动
+  useEffect(() => {
+    if (marquee) measureOverflow();
+  }, [marquee, shown]);
+
+  const classes = ["title", "folded-title"];
+  for (const effect of effects) classes.push(`effect-${effect}`);
+  if (marquee && overflow) classes.push("scrolling");
+
+  return (
+    <span ref={wrapRef} className={classes.join(" ")}>
+      <span className="folded-track" key={fade ? text : "static"}>
+        <span ref={copyRef} className="folded-copy">{shown}</span>
+        {marquee && overflow ? (
+          <span className="folded-copy" aria-hidden="true">{shown}</span>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * 收起状态下横条需要多宽：按顶栏实际内容量出来，
  * 和老版 folded_width() 一样不留一大片空白。
  * 文字宽度用真实 DOM 量（canvas 量出来的和排版会有零点几像素差，偶尔就出省略号）。
+ * @param label 收起后显示的文字
+ * @param marquee 是否启用了跑马灯（超长文字给一个固定宽度去滚动）
  */
-function foldedBarWidth(): number {
+function foldedBarWidth(label: string, marquee: boolean): number {
   // 兜底给足余量: 量不到顶栏(比如数据还没回来、只渲染占位)时也不能把窗口缩太窄,
   // 否则右侧那个 ▾ 展开按钮会被挤出可视区, 收起后就再也点不开了。
   const bar = document.querySelector<HTMLElement>(".titlebar");
@@ -473,7 +703,7 @@ function foldedBarWidth(): number {
   const gap = parseFloat(barStyle.columnGap || "6") || 6;
 
   const ruler = document.createElement("span");
-  ruler.textContent = "待办清单";
+  ruler.textContent = label;
   ruler.style.position = "absolute";
   ruler.style.left = "-9999px";
   ruler.style.top = "0";
@@ -499,7 +729,10 @@ function foldedBarWidth(): number {
     + fold.offsetWidth
     + (parseFloat(barStyle.paddingRight) || 0);
   // 多留 6px 余量，避免亚像素/字体回退让最后一个字被省略
-  return Math.ceil(total) + 6;
+  const natural = Math.ceil(total) + 6;
+  if (!marquee) return natural;
+  // 跑马灯需要一点可视宽度；文字本来就短就按内容宽，长文字固定成 260 滚动
+  return Math.min(Math.max(natural, 180), 260);
 }
 
 export default function App() {
@@ -567,6 +800,11 @@ export default function App() {
     const skinInfo = state?.palette?.skin as { mode?: string; url?: string } | null | undefined;
     return skinInfo && skinInfo.mode === "image" && skinInfo.url ? skinInfo.url : "";
   })();
+
+  const foldedLabel = foldedLabelOf(state?.conf || {});
+  const foldedEffects = foldedEffectsOf(state?.conf || {});
+  const marqueeOn = foldedEffects.includes("marquee");
+  const foldedEffectsKey = foldedEffects.join(",");
 
   // 记下底图原始尺寸, cover + zoom 才能算得跟主线一样
   useEffect(() => {
@@ -744,18 +982,19 @@ export default function App() {
   useEffect(() => {
     if (!folded || !state) return;
     const timer = window.setTimeout(async () => {
-      await window.todoApi?.setFolded(true, foldedBarWidth());
-      // 万一字体回退/亚像素差让标题真的被省略，就按缺的宽度再补一次
+      await window.todoApi?.setFolded(true, foldedBarWidth(foldedLabel, marqueeOn));
+      // 万一字体回退/亚像素差让标题真的被省略，就按缺的宽度再补一次。
+      // 跑马灯是故意让文字超出再滚动的，不用补宽。
       const title = document.querySelector<HTMLElement>(".frame .title");
       const bar = document.querySelector<HTMLElement>(".titlebar");
-      if (title && bar && title.scrollWidth > title.clientWidth + 1) {
+      if (!marqueeOn && title && bar && title.scrollWidth > title.clientWidth + 1) {
         const extra = title.scrollWidth - title.clientWidth;
         const content = bar.getBoundingClientRect().width;
         void window.todoApi?.setFolded(true, Math.ceil(content + extra + 6));
       }
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [folded, Boolean(state)]);
+  }, [folded, Boolean(state), foldedLabel, marqueeOn, foldedEffectsKey]);
 
   function showToast(text: string) {
     window.clearTimeout(toastTimer.current);
@@ -848,7 +1087,9 @@ export default function App() {
       if (!value) return;
       setDialog(null);
       dialog.onOk(value);
-    } else {
+      return;
+    }
+    if (dialog.kind === "confirm") {
       setDialog(null);
       dialog.onOk();
     }
@@ -856,6 +1097,37 @@ export default function App() {
 
   async function toggleItem(id: string) {
     await run("toggle_item", id);
+  }
+
+  /** 打开 AI 完成任务的审阅对话框 */
+  function openReviewDialog(id: string) {
+    const item = itemById(id);
+    if (!item) return;
+    setDialog({
+      kind: "review",
+      itemId: id,
+      title: item.text,
+      count: Math.max(1, Number(item.review_count) || 1),
+    });
+  }
+
+  /** 审阅通过 AI 完成的任务 */
+  async function approveReview(id: string) {
+    const next = await run("review_approve", id);
+    if (next) showToast("已通过");
+  }
+
+  /** 驳回 AI 完成的任务并退回未完成 */
+  async function rejectReview(id: string) {
+    const next = await run("review_reject", id);
+    if (next) showToast("已驳回，任务已退回未完成");
+  }
+
+  /** 一键通过当前清单里所有待审阅项 */
+  async function approveAllReviews() {
+    if (!state) return;
+    const next = await run("review_approve_all", currentList(state).id);
+    if (next) showToast("已全部通过");
   }
 
   async function setOpen(id: string, open: boolean) {
@@ -1045,7 +1317,7 @@ export default function App() {
   async function toggleFold() {
     const next = !folded;
     setFolded(next);
-    await window.todoApi?.setFolded(next, next ? foldedBarWidth() : 0);
+    await window.todoApi?.setFolded(next, next ? foldedBarWidth(foldedLabel, marqueeOn) : 0);
     await run("set_conf", { collapsed: next });
   }
 
@@ -1202,6 +1474,13 @@ export default function App() {
     openNativeMenu([
       { label: "新建任务", action: addItem },
       { label: "新建子任务", action: () => addChild(id) },
+      ...(item.pending_review ? [
+        {
+          label: `审阅 AI 完成（${item.review_count} 项）…`,
+          action: () => openReviewDialog(id),
+        },
+        { separator: true },
+      ] : []),
       {
         label: "重命名",
         action: () => {
@@ -1259,29 +1538,42 @@ export default function App() {
   }
 
   /**
-   * 拖右下角斜纹 / 右边 / 下边改窗口大小
+   * 拖左边 / 右边 / 下边改窗口大小
    * @param event 按下事件
-   * @param mode se 同时改宽高，e 只改宽，s 只改高
+   * @param mode w 左边，e 右边，s 下边
    */
   async function onGripDown(
     event: ReactPointerEvent<HTMLDivElement>,
-    mode: "se" | "e" | "s" = "se"
+    mode: "w" | "e" | "s" = "e"
   ) {
     event.preventDefault();
+    event.stopPropagation();
     const start = {
-      x: event.clientX,
-      y: event.clientY,
-      w: window.innerWidth,
-      h: window.innerHeight,
+      x: event.screenX,
+      y: event.screenY,
+      left: window.screenX,
+      top: window.screenY,
+      w: window.outerWidth,
+      h: window.outerHeight,
     };
     let last = 0;
     const move = (ev: PointerEvent) => {
       const now = Date.now();
-      if (now - last < 30) return;
+      if (now - last < 16) return;
       last = now;
-      const width = mode === "s" ? start.w : start.w + (ev.clientX - start.x);
-      const height = mode === "e" ? start.h : start.h + (ev.clientY - start.y);
-      window.todoApi?.resize(width, height);
+      const dx = ev.screenX - start.x;
+      const dy = ev.screenY - start.y;
+      let width = start.w;
+      let height = start.h;
+      let x = start.left;
+      let y = start.top;
+      if (mode === "e") width = start.w + dx;
+      if (mode === "w") {
+        width = start.w - dx;
+        x = start.left + dx;
+      }
+      if (mode === "s") height = start.h + dy;
+      window.todoApi?.resize(width, height, x, y);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -1321,6 +1613,7 @@ export default function App() {
     onRowClick,
     onContext: openRowMenu,
     onOpenNote: (id: string) => window.todoApi?.openNote(id),
+    onReview: openReviewDialog,
     dragId,
     dropTarget,
     onRowPointerDown,
@@ -1337,6 +1630,18 @@ export default function App() {
     "done"
   );
   const doneGroups = sortMode === "time" ? buildGroups(doneRoots) : [];
+
+  // 待审阅任务（扁平列出，不管它在未完成页的哪一层子任务里都能直接看到）
+  const reviewItems: Array<{ item: Item; path: string }> = [];
+  const collectReview = (items: Item[], trail: string[]) => {
+    for (const item of items) {
+      if (item.review_status === "pending") {
+        reviewItems.push({ item, path: trail.join(" › ") });
+      }
+      collectReview(item.children, [...trail, item.text]);
+    }
+  };
+  collectReview(list.items, []);
 
   /**
    * 底栏「展开/折叠」：未完成页（和已完成页的手动排序）靠任务的 open 字段，
@@ -1486,10 +1791,14 @@ export default function App() {
         <button
           className={`title-btn${folded ? "" : " no-drag"}`}
           onClick={folded ? undefined : openListMenu}
-          title={folded ? "待办清单（拖动这里可挪窗口）" : "切换清单"}
+          title={folded ? `${foldedLabel}（拖动这里可挪窗口）` : "切换清单"}
         >
           <span className="dot" style={{ background: list.color }} />
-          <span className="title">{folded ? "待办清单" : list.name}</span>
+          {folded ? (
+            <FoldedTitle text={foldedLabel} effects={foldedEffects} />
+          ) : (
+            <span className="title">{list.name}</span>
+          )}
           {!folded ? <span className="chev-down">▾</span> : null}
         </button>
         {!folded && state.conf.show_stat ? (
@@ -1497,6 +1806,9 @@ export default function App() {
             {state.counts.pending} 项未完成
             {overdueTotal ? (
               <span className="overdue"> · {overdueTotal} 项超期</span>
+            ) : null}
+            {state.review_pending ? (
+              <span className="review-stat"> · {state.review_pending} 项待审</span>
             ) : null}
           </span>
         ) : null}
@@ -1637,6 +1949,38 @@ export default function App() {
             }}
           >
             {error ? <div className="banner">{error}</div> : null}
+            {!searchOpen && reviewItems.length ? (
+              <div className="review-panel">
+                <div className="review-bar">
+                  <span className="review-bar-text">
+                    AI 已完成 {reviewItems.length} 项，等你审阅
+                  </span>
+                  <button onClick={() => void approveAllReviews()}>全部通过</button>
+                </div>
+                {reviewItems.map((entry) => (
+                  <div className="review-item" key={entry.item.id}>
+                    <span
+                      className="review-item-text"
+                      title={entry.path ? `${entry.path} › ${entry.item.text}` : entry.item.text}
+                    >
+                      {entry.item.text}
+                    </span>
+                    <button
+                      className="review-item-btn danger"
+                      onClick={() => void rejectReview(entry.item.id)}
+                    >
+                      驳回
+                    </button>
+                    <button
+                      className="review-item-btn primary"
+                      onClick={() => void approveReview(entry.item.id)}
+                    >
+                      通过
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {searchOpen && searchKeyword ? (
               <>
                 {pendingHits.map((hit) => (
@@ -1651,6 +1995,7 @@ export default function App() {
                     onToggle={toggleItem}
                     onOpenNote={(id) => window.todoApi?.openNote(id)}
                     onContext={openRowMenu}
+                    onReview={openReviewDialog}
                   />
                 ))}
                 {doneHits.length ? <div className="sep">已完成</div> : null}
@@ -1666,6 +2011,7 @@ export default function App() {
                     onToggle={toggleItem}
                     onOpenNote={(id) => window.todoApi?.openNote(id)}
                     onContext={openRowMenu}
+                    onReview={openReviewDialog}
                   />
                 ))}
                 {!searchReady ? (
@@ -1734,16 +2080,17 @@ export default function App() {
             >
               ⚙
             </button>
-            {!state.conf.resize_locked ? (
-              <div className="grip no-drag" onPointerDown={onGripDown} />
-            ) : null}
           </div>
         </>
       ) : null}
 
       {!folded && !state.conf.resize_locked ? (
         <>
-          {/* 右边和下边各留一条能把窗口拉大拉小的把手 */}
+          {/* 左边、右边、下边各留一条能把窗口拉大拉小的把手 */}
+          <div
+            className="resize-edge resize-w no-drag"
+            onPointerDown={(event) => onGripDown(event, "w")}
+          />
           <div
             className="resize-edge resize-e no-drag"
             onPointerDown={(event) => onGripDown(event, "e")}
@@ -1755,6 +2102,8 @@ export default function App() {
         </>
       ) : null}
 
+      <RowTextHint />
+
       {dialog ? (
         <div
           className="dialog-mask"
@@ -1764,9 +2113,20 @@ export default function App() {
         >
           <div className="dialog">
             <div className="dialog-title">
-              {dialog.kind === "confirm" ? "请确认" : dialog.title}
+              {dialog.kind === "confirm"
+                ? "请确认"
+                : dialog.kind === "review"
+                  ? "审阅 AI 完成的任务"
+                  : dialog.title}
             </div>
-            {dialog.kind === "prompt" ? (
+            {dialog.kind === "review" ? (
+              <>
+                <div className="review-dialog-task">「{dialog.title}」</div>
+                <div className="dialog-msg">
+                  AI 把 {dialog.count} 项标记为已完成。通过后保持完成；驳回会把它们退回未完成。
+                </div>
+              </>
+            ) : dialog.kind === "prompt" ? (
               <input
                 className="dialog-input"
                 autoFocus
@@ -1802,16 +2162,43 @@ export default function App() {
             ) : (
               <div className="dialog-msg">{dialog.message}</div>
             )}
-            <div className="dialog-actions">
-              <button className="ghost" onClick={() => setDialog(null)}>取消</button>
-              <button
-                className={`primary${dialog.kind === "confirm" ? " danger" : ""}`}
-                autoFocus={dialog.kind === "confirm"}
-                onClick={submitDialog}
-              >
-                {dialog.kind === "confirm" ? "删除" : "确定"}
-              </button>
-            </div>
+            {dialog.kind === "review" ? (
+              <div className="dialog-actions">
+                <button className="ghost" onClick={() => setDialog(null)}>稍后</button>
+                <button
+                  className="ghost danger"
+                  onClick={() => {
+                    const id = dialog.itemId;
+                    setDialog(null);
+                    void rejectReview(id);
+                  }}
+                >
+                  驳回重开
+                </button>
+                <button
+                  className="primary"
+                  autoFocus
+                  onClick={() => {
+                    const id = dialog.itemId;
+                    setDialog(null);
+                    void approveReview(id);
+                  }}
+                >
+                  通过
+                </button>
+              </div>
+            ) : (
+              <div className="dialog-actions">
+                <button className="ghost" onClick={() => setDialog(null)}>取消</button>
+                <button
+                  className={`primary${dialog.kind === "confirm" ? " danger" : ""}`}
+                  autoFocus={dialog.kind === "confirm"}
+                  onClick={submitDialog}
+                >
+                  {dialog.kind === "confirm" ? "删除" : "确定"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       ) : null}

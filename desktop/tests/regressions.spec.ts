@@ -267,6 +267,49 @@ test("收起后窗口跟着变窄，标题不省略", async () => {
   }
 });
 
+test("收起横条支持自定义文字和文字动画", async () => {
+  const h = await launchApp();
+  try {
+    await setConf(h.page, {
+      folded_text: "今天也要加油",
+      folded_effects: ["marquee", "breathe"],
+    });
+    await h.page.reload();
+    await h.page.waitForSelector(".frame");
+    await h.page.locator(".fold").click();
+    const title = h.page.locator(".title");
+    const copy = title.locator(".folded-copy").first();
+    await expect(copy).toHaveText("今天也要加油");
+    await expect(title).toHaveClass(/effect-marquee/);
+    await expect(title).toHaveClass(/effect-breathe/);
+    // 短文字不滚动
+    await expect(title).not.toHaveClass(/scrolling/);
+
+    // 超长文字：横条宽度固定后自动开跑马灯
+    const longText = "这是一段很长很长很长很长很长很长很长很长的收起文字";
+    await setConf(h.page, { folded_text: longText });
+    await expect(copy).toHaveText(longText);
+    await expect(title).toHaveClass(/scrolling/);
+
+    // 设置里给了常用文字选项，点一下就能换上，点「待办清单」回到默认
+    await h.page.evaluate(async () => (window as any).todoApi.openSettings());
+    const settings = await waitForWindow(h.app, "#settings");
+    await settings.waitForSelector(".settings-frame");
+    await settings.locator(".settings-tab", { hasText: "窗口" }).click();
+    await settings.locator(".chip", { hasText: "专注当下" }).click();
+    await expect
+      .poll(async () => (await getState(h.page)).conf.folded_text)
+      .toBe("专注当下");
+    await expect(copy).toHaveText("专注当下");
+    await settings.locator(".chip", { hasText: "待办清单" }).click();
+    await expect
+      .poll(async () => (await getState(h.page)).conf.folded_text)
+      .toBe("");
+  } finally {
+    await closeApp(h);
+  }
+});
+
 test("手动排序模式下双击行任意位置都能打开便签", async () => {
   const h = await launchApp();
   try {
@@ -595,6 +638,99 @@ test("便签可以拖右边和下边改大小", async () => {
   }
 });
 
+test("窗口左边、右边、下边都能拖拽改大小，右下角不再有斜纹把手", async () => {
+  const h = await launchApp();
+  try {
+    const win = await h.app.browserWindow(h.page);
+    const before = await win.evaluate((item) => item.getBounds());
+    await expect(h.page.locator(".grip")).toHaveCount(0);
+    await expect(h.page.locator(".resize-w")).toHaveCount(1);
+    await expect(h.page.locator(".resize-e")).toHaveCount(1);
+    await expect(h.page.locator(".resize-s")).toHaveCount(1);
+
+    // 右边往右拖：左边和上边不动，只变宽
+    const right = await h.page.locator(".resize-e").boundingBox();
+    expect(right).toBeTruthy();
+    if (!right) return;
+    await h.page.mouse.move(right.x + 2, right.y + 60);
+    await h.page.mouse.down();
+    await h.page.mouse.move(right.x + 102, right.y + 60);
+    await h.page.mouse.up();
+    await expect
+      .poll(async () => (await win.evaluate((item) => item.getBounds())).width)
+      .toBeGreaterThan(before.width + 60);
+    const widened = await win.evaluate((item) => item.getBounds());
+    expect(Math.abs(widened.x - before.x)).toBeLessThanOrEqual(2);
+
+    // 左边往右拖：右边固定，窗口变窄并整体往右移
+    const left = await h.page.locator(".resize-w").boundingBox();
+    expect(left).toBeTruthy();
+    if (!left) return;
+    await h.page.mouse.move(left.x + 2, left.y + 60);
+    await h.page.mouse.down();
+    await h.page.mouse.move(left.x + 42, left.y + 60);
+    await h.page.mouse.up();
+    await expect
+      .poll(async () => (await win.evaluate((item) => item.getBounds())).x)
+      .toBeGreaterThan(widened.x + 10);
+    const stretched = await win.evaluate((item) => item.getBounds());
+    expect(stretched.width).toBeLessThan(widened.width - 10);
+    expect(Math.abs(
+      (stretched.x + stretched.width) - (widened.x + widened.width)
+    )).toBeLessThanOrEqual(2);
+
+    // 下边往下拖：只变高
+    const bottom = await h.page.locator(".resize-s").boundingBox();
+    expect(bottom).toBeTruthy();
+    if (!bottom) return;
+    await h.page.mouse.move(bottom.x + 40, bottom.y + 2);
+    await h.page.mouse.down();
+    await h.page.mouse.move(bottom.x + 40, bottom.y + 72);
+    await h.page.mouse.up();
+    await expect
+      .poll(async () => (await win.evaluate((item) => item.getBounds())).height)
+      .toBeGreaterThan(before.height + 40);
+    const after = await win.evaluate((item) => item.getBounds());
+    expect(after.x).toBe(stretched.x);
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("任务文字被截断时，悬停浮出完整内容，移开就收起", async () => {
+  const h = await launchApp();
+  try {
+    const id = await findItemId(h.page, h.seed.todayText);
+    const longText = "这是一条很长很长的任务标题，用来验证悬停提示可以显示完整内容".repeat(3);
+    await h.page.evaluate(
+      async (payload) => (window as any).todoApi.invoke("set_text", payload.id, payload.text),
+      { id, text: longText }
+    );
+    // 直接走 rpc 不会回推给发起的窗口，刷新一次让界面读到新文字
+    await h.page.reload();
+    await h.page.waitForSelector(".frame");
+    const row = rowByText(h.page, longText);
+    await expect(row).toBeVisible();
+
+    const text = row.locator(".text");
+    const metrics = await text.evaluate((el) => ({
+      scroll: el.scrollWidth,
+      client: el.clientWidth,
+    }));
+    expect(metrics.scroll).toBeGreaterThan(metrics.client + 1);
+
+    await text.hover();
+    const hint = h.page.locator(".row-hint");
+    await expect(hint).toBeVisible();
+    await expect(hint).toHaveText(longText);
+
+    await h.page.locator(".footer .gear").hover();
+    await expect(hint).toHaveCount(0);
+  } finally {
+    await closeApp(h);
+  }
+});
+
 test("便签编辑框里的长链接自动换行", async () => {
   const h = await launchApp();
   try {
@@ -761,6 +897,148 @@ test("磨砂液态玻璃配色有更厚的磨砂膜", async () => {
     });
     expect(info.className).toContain("frosted");
     expect(info.blur).toContain("blur(28px)");
+  } finally {
+    await closeApp(h);
+  }
+});
+
+test("AI 建任务和子任务后自勾进入待审，用户通过或驳回", async () => {
+  const h = await launchApp();
+  const byId = (state: any, id: string): any => {
+    const walk = (items: any[]): any => {
+      for (const item of items) {
+        if (item.id === id) return item;
+        const found = walk(item.children || []);
+        if (found) return found;
+      }
+      return null;
+    };
+    for (const list of state.lists || []) {
+      const found = walk(list.items || []);
+      if (found) return found;
+    }
+    return null;
+  };
+  try {
+    const bridgeFile = path.join(h.dir, "data", "ai-bridge.json");
+    await expect
+      .poll(() => fs.existsSync(bridgeFile), { timeout: 15000 })
+      .toBe(true);
+    const bridge = JSON.parse(fs.readFileSync(bridgeFile, "utf8"));
+    expect(bridge.enabled).toBe(true);
+    expect(bridge.running).toBe(true);
+    expect(bridge.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+
+    const unauthorized = await fetch(`${bridge.url}/api/state`);
+    expect(unauthorized.status).toBe(401);
+
+    const headers = {
+      authorization: `Bearer ${bridge.token}`,
+      "content-type": "application/json",
+    };
+    const state = await getState(h.page);
+    const rootId = state.lists[0].items[0].id;
+    // 默认自动通过；这里先切到手动审批来验证待审阅流程
+    await setConf(h.page, { ai_review_mode: "manual" });
+
+    const createdRes = await fetch(`${bridge.url}/api/create`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        parent_id: rootId,
+        tasks: [
+          { text: "AI 子任务", subtasks: [{ text: "AI 孙任务" }] },
+        ],
+      }),
+    });
+    expect(createdRes.status).toBe(200);
+    const created = await createdRes.json();
+    expect(created.ok).toBe(true);
+    expect(created.created.length).toBe(2);
+
+    const afterCreate = await getState(h.page);
+    const subtask = byId(afterCreate, created.created[0].id);
+    const leaf = byId(afterCreate, created.created[1].id);
+    expect(subtask.creator).toBe("ai");
+    expect(leaf.creator).toBe("ai");
+    expect(leaf.review_status).toBe("");
+
+    // 按项目清单建任务：传 list_name 会落到对应的已有清单
+    const namedRes = await fetch(`${bridge.url}/api/create`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        list_name: state.lists[1].name,
+        tasks: [{ text: "AI 按项目清单建的任务" }],
+      }),
+    });
+    expect(namedRes.status).toBe(200);
+    const named = await namedRes.json();
+    const namedId = named.created[0].id;
+    const afterNamed = await getState(h.page);
+    expect(byId(afterNamed, namedId).creator).toBe("ai");
+    expect(
+      afterNamed.lists[1].items.some((item: any) => item.id === namedId)
+    ).toBe(true);
+
+    const doneRes = await fetch(
+      `${bridge.url}/api/tasks/${leaf.id}/complete`,
+      { method: "POST", headers, body: "{}" }
+    );
+    expect(doneRes.status).toBe(200);
+    const afterComplete = await getState(h.page);
+    const doneLeaf = byId(afterComplete, leaf.id);
+    expect(doneLeaf.done).toBe(true);
+    expect(doneLeaf.review_status).toBe("pending");
+    expect(afterComplete.review_pending).toBe(1);
+
+    const panel = h.page.locator(".review-panel");
+    await panel.waitFor({ state: "visible", timeout: 8000 });
+    await h.page.locator(".review-item-btn.primary").first().click();
+    await expect
+      .poll(async () => (await getState(h.page)).review_pending)
+      .toBe(0);
+    const approved = byId(await getState(h.page), leaf.id);
+    expect(approved.review_status).toBe("approved");
+    expect(approved.done).toBe(true);
+
+    // 用户自己取消勾选会把审阅标记清掉，再让 AI 重新勾选
+    await h.page.evaluate(
+      async (id) => (window as any).todoApi.invoke("toggle_item", id),
+      subtask.id
+    );
+    expect(byId(await getState(h.page), leaf.id).done).toBe(false);
+
+    await h.page.evaluate(
+      async (id) => (window as any).todoApi.invoke("ai_complete", id),
+      subtask.id
+    );
+    await expect
+      .poll(async () => (await getState(h.page)).review_pending)
+      .toBe(1);
+    await h.page.evaluate(
+      async (id) => (window as any).todoApi.invoke("review_reject", id),
+      subtask.id
+    );
+    const rejected = await getState(h.page);
+    expect(rejected.review_pending).toBe(0);
+    expect(byId(rejected, leaf.id).done).toBe(false);
+    expect(byId(rejected, leaf.id).review_status).toBe("rejected");
+
+    // 切回自动通过：AI 勾选直接算完成，不再进待审
+    await setConf(h.page, { ai_review_mode: "auto" });
+    await h.page.evaluate(
+      async (id) => (window as any).todoApi.invoke("ai_complete", id),
+      subtask.id
+    );
+    const autoDone = await getState(h.page);
+    expect(autoDone.review_pending).toBe(0);
+    expect(byId(autoDone, leaf.id).done).toBe(true);
+    expect(byId(autoDone, leaf.id).review_status).toBe("approved");
+
+    await expect
+      .poll(() => JSON.parse(fs.readFileSync(bridgeFile, "utf8")).enabled)
+      .toBe(true);
   } finally {
     await closeApp(h);
   }

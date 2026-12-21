@@ -147,6 +147,18 @@ def find_bucket(items, item_id):
     return None, -1
 
 
+def pending_review_count(item):
+    """任务子树里还有多少条 AI 完成、等待用户审阅的任务
+
+    :param item: 任务节点
+    """
+    total = 0
+    for it, _ in walk([item]):
+        if it.get("review_status") == "pending":
+            total += 1
+    return total
+
+
 def make_item(text):
     """新建一条任务
 

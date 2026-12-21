@@ -2,7 +2,8 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("todoApi", {
   invoke: (method, ...args) => ipcRenderer.invoke("rpc", method, ...args),
-  resize: (width, height) => ipcRenderer.invoke("window:resize", width, height),
+  resize: (width, height, x, y) =>
+    ipcRenderer.invoke("window:resize", width, height, x, y),
   minimize: () => ipcRenderer.invoke("window:minimize"),
   hide: () => ipcRenderer.invoke("window:hide"),
   quit: () => ipcRenderer.invoke("window:quit"),
@@ -43,6 +44,7 @@ contextBridge.exposeInMainWorld("todoApi", {
   openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
   copyText: (text) => ipcRenderer.invoke("clipboard:write", text),
   getAppInfo: () => ipcRenderer.invoke("app:info"),
+  getAiStatus: () => ipcRenderer.invoke("ai:status"),
   getAutostart: () => ipcRenderer.invoke("app:autostart-get"),
   setAutostart: (value) => ipcRenderer.invoke("app:autostart-set", value),
   checkUpdate: () => ipcRenderer.invoke("update:check"),

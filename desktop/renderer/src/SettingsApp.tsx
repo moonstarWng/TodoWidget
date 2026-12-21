@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, loadState, notifyReady } from "./api";
 import { applyPalette } from "./palette";
-import type { NativeMenuItem, State, UpdateStatus } from "./types";
+import type { AiStatus, NativeMenuItem, State, UpdateStatus } from "./types";
 import "./settings.css";
 
 const TABS = [
   { key: "look", label: "外观" },
   { key: "sort", label: "排序" },
   { key: "window", label: "窗口" },
+  { key: "ai", label: "AI 联动" },
   { key: "about", label: "关于与更新" },
 ];
 
@@ -187,6 +188,48 @@ function WindowPanel(props: { state: State; run: RunFn; onReset: () => void }) {
   const topmost = Boolean(state.conf.topmost);
   const locked = Boolean(state.conf.resize_locked);
   const foldedHeight = String(state.conf.folded_height || 40);
+  const [foldedTextDraft, setFoldedTextDraft] = useState(String(state.conf.folded_text || ""));
+  const foldedEffects = Array.isArray(state.conf.folded_effects)
+    ? (state.conf.folded_effects as unknown[]).map((item) => String(item))
+    : [];
+  // 配置从别处变了（恢复默认等）就同步回输入框；只认字符串，避免每次渲染都重置
+  useEffect(() => {
+    setFoldedTextDraft(String(state.conf.folded_text || ""));
+  }, [state.conf.folded_text]);
+  const effectOptions = [
+    { label: "无动画", value: "none" },
+    { label: "跑马灯", value: "marquee" },
+    { label: "呼吸", value: "breathe" },
+    { label: "打字机", value: "typewriter" },
+    { label: "淡入淡出", value: "fade" },
+  ];
+  // 收起横条的常用文字；第一项等于默认值（留空）
+  const foldedPresets = [
+    "待办清单",
+    "今天也要加油",
+    "专注当下",
+    "一件一件来",
+    "先做重要的",
+    "忙而不乱",
+    "慢慢来，比较快",
+    "今天早点下班",
+  ];
+  const foldedShown = foldedTextDraft.trim() || "待办清单";
+
+  /**
+   * 多选切换收起文字动画；「无动画」清空全部
+   * @param value 被点的效果
+   */
+  function toggleFoldedEffect(value: string) {
+    if (value === "none") {
+      void run("set_conf", { folded_effects: [] });
+      return;
+    }
+    const next = foldedEffects.includes(value)
+      ? foldedEffects.filter((item) => item !== value)
+      : [...foldedEffects, value];
+    void run("set_conf", { folded_effects: next });
+  }
   const [autostart, setAutostart] = useState(false);
   const [packaged, setPackaged] = useState(true);
   useEffect(() => {
@@ -238,6 +281,52 @@ function WindowPanel(props: { state: State; run: RunFn; onReset: () => void }) {
         value={foldedHeight}
         onPick={(value) => run("set_conf", { folded_height: Number(value) })}
       />
+      <h3>收起时显示的文字</h3>
+      <div className="chip-row">
+        {foldedPresets.map((option) => (
+          <button
+            key={option}
+            className={`chip${option === foldedShown ? " active" : ""}`}
+            onClick={() => {
+              const value = option === "待办清单" ? "" : option;
+              setFoldedTextDraft(value);
+              void run("set_conf", { folded_text: value });
+            }}
+          >
+            {option}
+          </button>
+        ))}
+      </div>
+      <input
+        className="settings-text folded-text-input"
+        type="text"
+        maxLength={40}
+        placeholder="待办清单"
+        value={foldedTextDraft}
+        onChange={(event) => {
+          setFoldedTextDraft(event.target.value);
+          void run("set_conf", { folded_text: event.target.value });
+        }}
+      />
+      <p className="note">点上面的常用文字，或在下面自己输入；留空显示「待办清单」；最多 40 个字，超出横条宽度可以开跑马灯。</p>
+      <h3>收起时的文字动画</h3>
+      <div className="chip-row">
+        {effectOptions.map((option) => {
+          const active = option.value === "none"
+            ? foldedEffects.length === 0
+            : foldedEffects.includes(option.value);
+          return (
+            <button
+              key={option.value}
+              className={`chip${active ? " active" : ""}`}
+              onClick={() => toggleFoldedEffect(option.value)}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+      <p className="note">可同时开多个：跑马灯、呼吸、打字机、淡入淡出会叠加生效；「无动画」清空全部。</p>
       <h3>开机自启</h3>
       <Chips
         options={[
@@ -265,6 +354,106 @@ function WindowPanel(props: { state: State; run: RunFn; onReset: () => void }) {
       <button className="ghost danger" onClick={onReset}>
         全部恢复默认配置
       </button>
+    </>
+  );
+}
+
+function AiPanel(props: { state: State; run: RunFn }) {
+  const { state, run } = props;
+  const enabled = state.conf.ai_enabled !== false;
+  const reviewMode = String(state.conf.ai_review_mode || "auto") === "manual" ? "manual" : "auto";
+  const [status, setStatus] = useState<AiStatus | null>(null);
+  const [copied, setCopied] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      window.todoApi?.getAiStatus().then((next) => {
+        if (alive) setStatus(next);
+      }).catch(() => undefined);
+    };
+    load();
+    const timer = window.setInterval(load, 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [enabled]);
+
+  const mcpPath = String(status?.mcp_server || "").replace(/\\/g, "/");
+  const configText = JSON.stringify({
+    mcp: {
+      servers: {
+        todowidget: {
+          type: "local",
+          command: ["node", mcpPath],
+          enabled: true,
+        },
+      },
+    },
+  }, null, 2);
+
+  let statusText = "正在启动…";
+  if (!enabled) statusText = "已关闭";
+  else if (status?.running) statusText = `运行中 · ${status.url}`;
+
+  /** 把 MCP 配置片段复制到剪贴板 */
+  async function copyConfig() {
+    const ok = await window.todoApi?.copyText(configText);
+    setCopied(ok ? "已复制" : "复制失败");
+    window.setTimeout(() => setCopied(""), 1800);
+  }
+
+  return (
+    <>
+      <h3>允许 AI 联动</h3>
+      <Chips
+        options={[
+          { label: "开", value: "1" },
+          { label: "关", value: "0" },
+        ]}
+        value={enabled ? "1" : "0"}
+        onPick={(value) => run("set_conf", { ai_enabled: value === "1" })}
+      />
+      <p className="note">
+        AI 可以读取清单、基于任务新建任务和子任务、把完成后自己打勾。
+        每个项目在 TodoWidget 里用自己已有的清单，建任务时按清单名或 id 放进去。
+        接口只监听本机 127.0.0.1，并需要 token。
+      </p>
+      <h3>AI 完成的审批方式</h3>
+      <Chips
+        options={[
+          { label: "自动通过", value: "auto" },
+          { label: "手动审批", value: "manual" },
+        ]}
+        value={reviewMode}
+        onPick={(value) => run("set_conf", { ai_review_mode: value })}
+      />
+      <p className="note">
+        自动通过：AI 勾完成就直接算完成。手动审批：AI 勾完先进入「待审阅」，
+        由你在主界面点通过或驳回重开。
+      </p>
+      <h3>连接状态</h3>
+      <p className="note">
+        状态：{statusText}
+        {status?.bridge_file ? (
+          <>
+            <br />
+            连接文件：{status.bridge_file}
+          </>
+        ) : null}
+      </p>
+      <h3>接入 AI 客户端</h3>
+      <p className="note">
+        在支持 MCP 的 AI 客户端里加入下面的配置（opencode 放在 mcp 字段里），
+        并保持待办清单在运行。
+      </p>
+      <pre className="ai-pre">{configText}</pre>
+      <div className="about-actions">
+        <button className="ghost" onClick={() => void copyConfig()}>
+          {copied || "复制 MCP 配置"}
+        </button>
+      </div>
     </>
   );
 }
@@ -564,6 +753,7 @@ export default function SettingsApp() {
                 onReset={() => setResetConfirm(true)}
               />
             ) : null}
+            {tab === "ai" ? <AiPanel state={state} run={run} /> : null}
             {tab === "about" ? <AboutPanel state={state} /> : null}
             <div className="settings-tail" />
           </div>

@@ -27,6 +27,8 @@ ALLOWED = {
     "get_note", "set_note", "set_note_meta", "add_note_image", "set_due",
     "add_theme_image", "data_dir", "open_data_dir", "font_families", "gantt",
     "search_items",
+    "ai_create", "ai_complete",
+    "review_approve", "review_reject", "review_approve_all",
 }
 
 

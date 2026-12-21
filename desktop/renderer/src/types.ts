@@ -9,6 +9,11 @@ export type Item = {
   due: string;
   note: boolean;
   note_pinned: boolean;
+  creator: string;
+  review_status: string;
+  reviewed_at: string;
+  pending_review: boolean;
+  review_count: number;
   children: Item[];
   leaf?: [number, number];
 };
@@ -28,6 +33,20 @@ export type SearchHit = {
   due: string;
   path: string[];
   note_excerpt: string;
+  creator: string;
+  review_status: string;
+  pending_review: boolean;
+  review_count: number;
+};
+
+/** AI 联动桥的状态（设置窗口里展示） */
+export type AiStatus = {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  url: string;
+  bridge_file: string;
+  mcp_server: string;
 };
 
 export type Palette = Record<string, unknown>;
@@ -69,6 +88,7 @@ export type State = {
   current: string;
   counts: { pending: number; done: number };
   progress: [number, number];
+  review_pending: number;
   conf: Record<string, unknown>;
   palette: Palette;
   themes: Array<{ key: string; name: string; kind: string }>;
@@ -103,7 +123,7 @@ declare global {
   interface Window {
     todoApi?: {
       invoke: (method: string, ...args: unknown[]) => Promise<unknown>;
-      resize: (width: number, height: number) => Promise<void>;
+      resize: (width: number, height: number, x?: number, y?: number) => Promise<void>;
       minimize: () => Promise<void>;
       hide: () => Promise<void>;
       setTopmost: (value: boolean) => Promise<void>;
@@ -138,6 +158,7 @@ declare global {
       openExternal: (url: string) => Promise<void>;
       copyText: (text: string) => Promise<boolean>;
       getAppInfo: () => Promise<{ packaged: boolean; version: string }>;
+      getAiStatus: () => Promise<AiStatus>;
       getAutostart: () => Promise<boolean>;
       setAutostart: (value: boolean) => Promise<boolean>;
       checkUpdate: () => Promise<UpdateStatus>;

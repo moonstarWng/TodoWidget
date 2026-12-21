@@ -74,11 +74,42 @@ button {
     border-color: #2b2e38;
   }
 }
-/* 收起时标题固定为「待办清单」，不省略，也不能点开清单切换 */
+/* 收起时标题默认固定为「待办清单」，可在设置里改成自定义文字；不省略，也不能点开清单切换 */
 .frame.folded .title-btn,
 .frame.folded .title { max-width: none; }
 .frame.folded .title-btn { cursor: default; }
 .frame.folded .title-btn:hover { background: transparent; }
+
+/* 收起横条的自定义文字动画：跑马灯 / 呼吸 / 打字机 / 淡入淡出可叠加 */
+.folded-title { display: block; overflow: hidden; }
+.folded-track { display: inline-block; white-space: nowrap; }
+/* 这个 span 必须是 inline-block，否则 scrollWidth 恒为 0，量不出文字宽度就不开跑马灯 */
+.folded-copy { display: inline-block; }
+.folded-title.effect-fade { animation: folded-fade .45s ease both; }
+.folded-title.effect-breathe .folded-copy { animation: folded-breathe 2.8s ease-in-out infinite; }
+.folded-title.effect-marquee.scrolling .folded-track {
+  display: inline-flex;
+  gap: 24px;
+  animation: folded-marquee 9s linear infinite;
+  will-change: transform;
+}
+/* 滚动到边上时淡出，字不会硬邦邦地被裁掉 */
+.folded-title.effect-marquee.scrolling {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+}
+@keyframes folded-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(-50% - 12px)); }
+}
+@keyframes folded-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+@keyframes folded-fade {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
 .skin-layer {
   position: absolute;
   inset: 0;
@@ -656,6 +687,23 @@ button {
   text-overflow: ellipsis;
   cursor: text;
 }
+/* 文字被省略号截断时，悬停浮出完整内容 */
+.row-hint {
+  position: fixed;
+  z-index: 55;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bg) 92%, var(--fg));
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .32);
+  pointer-events: none;
+}
+.row-hint.above { transform: translateY(-100%); }
 .edit {
   flex: 1;
   min-width: 0;
@@ -716,6 +764,118 @@ button {
   background: #c9485e;
 }
 .stat .overdue { color: color-mix(in srgb, #ff4d6a 58%, var(--fg)); }
+.stat .review-stat { color: color-mix(in srgb, #e6a23c 70%, var(--fg)); }
+
+.ai-tag {
+  flex: none;
+  height: 15px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  color: color-mix(in srgb, var(--accent) 78%, var(--fg));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.review-badge {
+  flex: none;
+  height: 16px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: color-mix(in srgb, #f0b24a 74%, var(--fg));
+  background: rgba(230, 162, 60, .16);
+  box-shadow: inset 0 0 0 1px rgba(230, 162, 60, .34);
+  cursor: pointer;
+}
+.review-badge:hover { background: rgba(230, 162, 60, .26); color: var(--fg); }
+.row.selected .ai-tag,
+.row.selected .review-badge { color: #fff; }
+.review-panel {
+  margin: 2px 3px 6px;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(230, 162, 60, .1);
+  box-shadow: inset 0 0 0 1px rgba(230, 162, 60, .28);
+}
+.review-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 2px 3px;
+  font-size: 10.5px;
+}
+.review-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 3px;
+  border-radius: 5px;
+}
+.review-item:hover { background: color-mix(in srgb, var(--bg) 55%, transparent); }
+.review-item-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.review-item-btn {
+  flex: none;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 10px;
+  color: var(--fg-dim);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.review-item-btn.primary {
+  color: #fff;
+  background: var(--accent);
+  box-shadow: none;
+}
+.review-item-btn.danger {
+  color: #ff8a95;
+  box-shadow: inset 0 0 0 1px rgba(255, 138, 149, .45);
+}
+.review-item-btn:hover { filter: brightness(1.08); }
+.review-bar-text {
+  flex: 1;
+  min-width: 0;
+  color: color-mix(in srgb, #f0b24a 72%, var(--fg));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.review-bar button {
+  flex: none;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  box-shadow: inset 0 0 0 1px rgba(230, 162, 60, .34);
+}
+.review-bar button:hover { background: rgba(230, 162, 60, .24); }
+.review-dialog-task {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin-bottom: 5px;
+  word-break: break-word;
+}
 /* 便签标记紧跟在文字后面（不是行尾），基线也不至于掉下去 */
 .text-wrap {
   flex: 1;
@@ -804,35 +964,30 @@ button {
   color: var(--head-faint);
 }
 .gear:hover { color: var(--head-fg); background: color-mix(in srgb, var(--foot-bg) 82%, var(--head-fg)); }
-.grip {
-  width: 14px;
-  height: 14px;
-  margin-left: 2px;
-  cursor: nwse-resize;
-  flex: none;
-  background:
-    linear-gradient(135deg, transparent 45%, var(--head-faint) 45%, var(--head-faint) 52%, transparent 52%),
-    linear-gradient(135deg, transparent 66%, var(--head-faint) 66%, var(--head-faint) 73%, transparent 73%);
-  z-index: 30;
-  position: relative;
-}
-/* 右边、下边各一条把窗口拉大拉小的透明把手(不锁定时才出现) */
+/* 左边、右边、下边各一条把窗口拉大拉小的透明把手(不锁定时才出现) */
 .resize-edge {
   position: absolute;
   z-index: 20;
   -webkit-app-region: no-drag;
 }
+.resize-w {
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: ew-resize;
+}
 .resize-e {
   top: 0;
   right: 0;
-  bottom: 18px;
+  bottom: 0;
   width: 5px;
   cursor: ew-resize;
 }
 .resize-s {
   left: 0;
   bottom: 0;
-  right: 18px;
+  right: 0;
   height: 5px;
   cursor: ns-resize;
 }
