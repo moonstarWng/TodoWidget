@@ -48,6 +48,16 @@ function LookPanel(props: {
   const customs = Array.isArray(state.conf.themes)
     ? (state.conf.themes as Array<Record<string, any>>)
     : [];
+  const maid = {
+    id: "neon-maid-v1", name: "霓虹女仆", mode: "image", image: "theme_bg/neon-maid-v1.png",
+    bg: "#0808dc", fg: "#fff4fb", accent: "#ff68b4", scrim: "off", alpha: 0,
+    bars_split: true, bars_color: "#080844", bars_color2: "#080844", radius: 14,
+  };
+  const maidKey = `custom:${maid.id}`;
+  function selectMaid() {
+    const themes = customs.some((item) => item.id === maid.id) ? customs : [...customs, maid];
+    return run("set_conf", { themes, theme: maidKey, accent: null });
+  }
   const favorites = Array.isArray(state.conf.favorites)
     ? (state.conf.favorites as string[])
     : [];
@@ -83,6 +93,17 @@ function LookPanel(props: {
 
   return (
     <>
+      <h3>推荐配色</h3>
+      <button className={`theme-cell${themeKey === maidKey ? " active" : ""}`}
+        style={{ flexDirection: "row", gap: 12, padding: 6 }}
+        aria-pressed={themeKey === maidKey} onClick={selectMaid}>
+        <span className="theme-swatch" style={{ width: 76, height: 58,
+          background: `#0808dc url(todo-asset://local/${maid.image}) center 88% / cover` }} />
+        <span>{maid.name}</span>
+        {[maid.bg, maid.accent, maid.bars_color, maid.fg].map((color) => (
+          <span key={color} className="custom-dot" style={{ background: color }} />
+        ))}
+      </button>
       <h3>我的收藏</h3>
       <p className="note">在任意配色上右键可以复制 / 编辑 / 删除 / 收藏。</p>
       {favoriteThemes.length ? (

@@ -1,6 +1,6 @@
 {
   "name": "todo-desktop",
-  "version": "2026.12.23",
+  "version": "2026.12.24",
   "productName": "TodoWidget2",
   "private": true,
   "description": "待办清单 · Electron 桌面端",

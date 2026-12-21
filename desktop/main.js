@@ -1654,6 +1654,18 @@ async function start() {
   // 先把窗口摆出来(用本地配置), 双击后马上能看到东西;
   // 后端在后台慢慢起, 起来以后再把状态推给界面
   dataDir = resolveDataDirEarly();
+  try {
+    const wallpaper = path.join(dataDir, "theme_bg", "neon-maid-v1.png");
+    const original = fs.existsSync(wallpaper) && fs.statSync(wallpaper).size === 62022 &&
+      require("crypto").createHash("sha256").update(fs.readFileSync(wallpaper)).digest("hex") ===
+        "887175f0b101aaf24c20819df4f18b8292f4d9ba193ad9db4a9fabc742eddff0";
+    if (original || !fs.existsSync(wallpaper)) {
+      fs.mkdirSync(path.dirname(wallpaper), { recursive: true });
+      fs.copyFileSync(path.join(__dirname, "assets", "neon-maid-v1.png"), wallpaper, original ? 0 : fs.constants.COPYFILE_EXCL);
+    }
+  } catch (err) {
+    log("Install neon maid wallpaper failed:", err.message);
+  }
   registerAssetProtocol();
   createWindow({ conf: readConfEarly() });
   createTray();
